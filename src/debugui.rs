@@ -197,7 +197,13 @@ impl crate::App {
             });
             if let Some(s) = &stop {
                 if s.since.elapsed().as_secs_f32() > 2.5 {
-                    ui.add(egui::Label::new(RichText::new("While the app is stopped it says no hello: the FM-1 stops sending its screen about 3 seconds after the last one. Continue and it starts again.").color(grey()).size(12.0)).wrap());
+                    // what stopping this thread does (the other one goes on)
+                    let t = if s.thread == "hello thread" {
+                        "The app's hellos are stopped: about 3 seconds after the last one the FM-1 stops sending its screen. Continue and it starts again."
+                    } else {
+                        "The app reads nothing from the FM-1 while it's stopped here, so the big screen is frozen. Its hellos still go out. Continue and it catches up."
+                    };
+                    ui.add(egui::Label::new(RichText::new(t).color(grey()).size(12.0)).wrap());
                 }
             }
             ui.add_space(4.0);
