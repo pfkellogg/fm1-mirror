@@ -474,6 +474,9 @@ struct App {
     tour: Option<tour::Tour>,
     /// Learn asked for before the FM-1 said which firmware it runs: started once it does (or after 10 s).
     tour_wanted: Option<Instant>,
+    /// The tour's caption (its step, its words), shown in the bottom bar's room; Stop clicked there.
+    tour_caption: Option<(String, String)>,
+    tour_stop: bool,
     /// The narrator's line playing now (voice.rs), kept until the next one.
     voice_out: Option<cpal::Stream>,
     follow: pitch::Follow,
@@ -611,6 +614,8 @@ impl App {
             listen: listen::Listen::default(),
             tour: None,
             tour_wanted: None,
+            tour_caption: None,
+            tour_stop: false,
             voice_out: None,
             follow: pitch::Follow::default(),
             heard_at: Instant::now(),
@@ -989,25 +994,12 @@ impl App {
             }
         }
         let done = t.done();
-        let showing = t.showing().map(|(i, n, text)| (format!("Learn {}  ·  step {i} of {n}", t.name), text.to_string()));
-        let mut stop = false;
-        if let Some((head, text)) = showing {
-            // at the bottom, over the app's own knob row: never over the FM-1's screen
-            egui::Area::new(egui::Id::new("tour_caption"))
-                .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -self.bar_h - 8.0))
-                .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-                        ui.set_max_width(ctx.screen_rect().width() * 0.9);
-                        ui.label(egui::RichText::new(head).size(18.0).color(Color32::from_rgb(240, 192, 64)));
-                        ui.label(egui::RichText::new(text).size(26.0).color(Color32::WHITE));
-                        if ui.button(egui::RichText::new("Stop").size(20.0)).clicked() {
-                            stop = true;
-                        }
-                    });
-                });
-        }
+        // the caption is drawn in the bottom bar's own room (the bar section below): never over the FM-1's screen
+        self.tour_caption = t.showing().map(|(i, n, text)| (format!("Learn {}  ·  step {i} of {n}", t.name), text.to_string()));
+        let stop = std::mem::take(&mut self.tour_stop);
         if done || stop {
             self.tour = None;
+            self.tour_caption = None;
             self.voice_out = None;
             if stop {
                 shuttle::say("Tour stopped");
@@ -2656,7 +2648,22 @@ impl eframe::App for App {
         let no_fm1 = self.link.is_none() && self.install.is_none();
         let spyglass_alone = no_fm1 && self.glass_on && !self.glass_float;
         let showing_help = (need.is_some() || self.install.is_some()) && !spyglass_alone;
-        if showing_help || self.last_move.elapsed() < BAR_FOR || self.bar_h == 0.0 {
+        if let Some((head, text)) = self.tour_caption.clone().filter(|_| self.tour.is_some() && self.bar_h > 0.0 && !showing_help) {
+            // a tour: its caption in the bar's own room, the same height, so nothing is covered and nothing shrinks
+            egui::TopBottomPanel::bottom("buttons").exact_height(self.bar_h).show_separator_line(false)
+                .frame(egui::Frame::new().fill(Color32::from_gray(28)).inner_margin(egui::Margin::same(10)))
+                .show(ctx, |ui| {
+                    ui.horizontal_top(|ui| {
+                        if ui.add_sized([86.0, 44.0], egui::Button::new(egui::RichText::new("Stop").size(22.0))).clicked() {
+                            self.tour_stop = true;
+                        }
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(head).size(15.0).color(Color32::from_rgb(240, 192, 64)));
+                            ui.add(egui::Label::new(egui::RichText::new(text).size(19.0).color(Color32::WHITE)).wrap());
+                        });
+                    });
+                });
+        } else if showing_help || self.last_move.elapsed() < BAR_FOR || self.bar_h == 0.0 {
             let shown = egui::TopBottomPanel::bottom("buttons")
                 .frame(egui::Frame::new().fill(Color32::from_gray(28)).inner_margin(egui::Margin::same(14)))
                 .show(ctx, |ui| self.buttons(ui, ctx));
