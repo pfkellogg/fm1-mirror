@@ -29,6 +29,8 @@ mod shuttle;
 mod screen;
 mod smooth;
 mod sweeten;
+mod tour;
+mod voice;
 mod staff;
 mod usbname;
 #[cfg(target_os = "macos")]
@@ -468,6 +470,12 @@ struct App {
     double: Option<double::Double>,
     /// The spyglass's other sources: every MIDI input (listen.rs), and notes heard in the FM-1's sound (pitch.rs).
     listen: listen::Listen,
+    /// Learn this firmware (tour.rs): the tour running, if one is.
+    tour: Option<tour::Tour>,
+    /// Learn asked for before the FM-1 said which firmware it runs: started once it does (or after 10 s).
+    tour_wanted: Option<Instant>,
+    /// The narrator's line playing now (voice.rs), kept until the next one.
+    voice_out: Option<cpal::Stream>,
     follow: pitch::Follow,
     heard_at: Instant,
     /// (the Double sliders are loaded with the settings: double.rs keeps them)
@@ -601,6 +609,9 @@ impl App {
             sh_toast: None,
             double: None,
             listen: listen::Listen::default(),
+            tour: None,
+            tour_wanted: None,
+            voice_out: None,
             follow: pitch::Follow::default(),
             heard_at: Instant::now(),
             sh_turned: (2, 0, Instant::now()),
@@ -896,6 +907,113 @@ impl App {
         if live {
             ctx.request_repaint_after(Duration::from_millis(45));
         }
+    }
+
+    /// Learn this firmware: start the tour for the firmware on the FM-1 (the Learn button, or L), or stop it.
+    fn toggle_tour(&mut self) {
+        if self.tour.take().is_some() {
+            self.voice_out = None;
+            shuttle::say("Tour stopped");
+            self.sh_toast = Some(("Tour stopped".into(), Instant::now()));
+            return;
+        }
+        if self.link.is_none() {
+            shuttle::say("Plug in the F M 1 first");
+            self.sh_toast = Some(("Plug in the FM-1 first".into(), Instant::now()));
+            return;
+        }
+        // a Felucca-family FM-1 names its port "Felucca" whatever it runs: wait for it to say which firmware
+        if self.shared.lock().unwrap().firmware.is_none() && self.tour_wanted.is_none() {
+            self.tour_wanted = Some(Instant::now());
+            self.sh_toast = Some(("One moment: asking the FM-1 which firmware it runs".into(), Instant::now()));
+            return;
+        }
+        self.tour_wanted = None;
+        let (firmware, playing) = {
+            let s = self.shared.lock().unwrap();
+            // what the FM-1 says it is, or (fm1-base firmwares, which don't say) its USB name: "h1 FM-1"
+            (s.firmware.clone().unwrap_or_else(|| self.port.clone()), s.lights.is_some_and(|l| l.btns & (1 << 12) != 0))
+        };
+        let t = tour::Tour::for_firmware(&firmware, playing);
+        voice::fetch(&t.id, t.lines());
+        self.tour = Some(t);
+    }
+
+    /// One frame of the tour: its words said, its buttons pressed, and its caption shown big at the top.
+    fn tour_frame(&mut self, ctx: &egui::Context) {
+        // FM1_LEARN=1: the tour starts by itself once the FM-1 has said which firmware it runs (for filming a demo)
+        static LEARN_AT_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        if self.tour.is_none() && LEARN_AT_START.load(std::sync::atomic::Ordering::Relaxed) && self.link.is_some() {
+            LEARN_AT_START.store(false, std::sync::atomic::Ordering::Relaxed);
+            if std::env::var("FM1_LEARN").is_ok_and(|v| v == "1") {
+                self.toggle_tour();
+            }
+        }
+        if let Some(at) = self.tour_wanted {
+            if self.shared.lock().unwrap().firmware.is_some() || at.elapsed() > Duration::from_secs(10) {
+                self.toggle_tour();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+        }
+        let Some(t) = self.tour.as_mut() else { return };
+        let log = std::env::var("FM1_TOUR_LOG").is_ok();
+        for cmd in t.tick(Instant::now()) {
+            if log {
+                eprintln!("{:?} tour {:?} link={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100000).unwrap_or(0), cmd, self.link.is_some());
+            }
+            match cmd {
+                tour::Cmd::Say(text) if !text.is_empty() => {
+                    // the narrator's voice when its line is here, else the computer's own
+                    self.voice_out = None;
+                    match voice::say(&t.id, &text) {
+                        Some((stream, len)) => {
+                            self.voice_out = Some(stream);
+                            t.said_for(len);
+                        }
+                        None => shuttle::say(&Self::spoken(&text)),
+                    }
+                }
+                tour::Cmd::Say(_) => {}
+                tour::Cmd::Press(id, down) => {
+                    if let Some(l) = &self.link {
+                        l.send_remote(&knobs::press(id, down), |p| p.press(id, down));
+                    }
+                }
+                tour::Cmd::Turn(k, n) => {
+                    if let Some(l) = &self.link {
+                        let m = knobs::turn(k, n);
+                        l.send_remote(&m, |p| p.turn(k, n));
+                    }
+                }
+            }
+        }
+        let done = t.done();
+        let showing = t.showing().map(|(i, n, text)| (format!("Learn {}  ·  step {i} of {n}", t.name), text.to_string()));
+        let mut stop = false;
+        if let Some((head, text)) = showing {
+            // at the bottom, over the app's own knob row: never over the FM-1's screen
+            egui::Area::new(egui::Id::new("tour_caption"))
+                .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -self.bar_h - 8.0))
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                        ui.set_max_width(ctx.screen_rect().width() * 0.9);
+                        ui.label(egui::RichText::new(head).size(18.0).color(Color32::from_rgb(240, 192, 64)));
+                        ui.label(egui::RichText::new(text).size(26.0).color(Color32::WHITE));
+                        if ui.button(egui::RichText::new("Stop").size(20.0)).clicked() {
+                            stop = true;
+                        }
+                    });
+                });
+        }
+        if done || stop {
+            self.tour = None;
+            self.voice_out = None;
+            if stop {
+                shuttle::say("Tour stopped");
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(50));
     }
 
     /// Double (double.rs) on or off: the button, or the D key.
@@ -2000,6 +2118,11 @@ impl App {
                 .clicked() {
                 self.toggle_double();
             }
+            if ui.selectable_label(self.tour.is_some(), if self.tour.is_some() { "Stop tour" } else { "Learn" })
+                .on_hover_text("Learn this firmware: a spoken tour of the firmware on your FM-1, about three minutes. It opens each page for you (nothing is recorded, saved or cleared). Key: L")
+                .clicked() {
+                self.toggle_tour();
+            }
             if ui.selectable_label(self.glass_on, "Spyglass").clicked() {
                 self.glass_on = !self.glass_on;
                 self.store();
@@ -2487,7 +2610,7 @@ impl eframe::App for App {
         if self.glass_on && self.glass_float && self.install.is_none() {
             self.float_window(ctx);
         }
-        let (moved, full_key, escape, mirror_key, smooth_key, double_key) = ctx.input(|i| {
+        let (moved, full_key, escape, mirror_key, smooth_key, double_key, learn_key) = ctx.input(|i| {
             (
                 i.pointer.delta().length() > 0.0 || i.pointer.any_pressed(),
                 i.key_pressed(egui::Key::F),
@@ -2495,8 +2618,12 @@ impl eframe::App for App {
                 i.key_pressed(egui::Key::M),
                 i.key_pressed(egui::Key::S),
                 i.key_pressed(egui::Key::D),
+                i.key_pressed(egui::Key::L),
             )
         });
+        if learn_key {
+            self.toggle_tour();
+        }
         // FM1_DOUBLE=1: Double on from the start (for filming a demo, as FM1_MELLOTRON_OUTPUT picks the output)
         static DOUBLE_AT_START: std::sync::Once = std::sync::Once::new();
         let mut at_start = false;
@@ -2520,6 +2647,7 @@ impl eframe::App for App {
         }
         self.shuttle_frame(ctx);
         self.spyglass_sources(ctx);
+        self.tour_frame(ctx);
         let need = self.need();
         if self.install.as_ref().is_some_and(|p| p.lock().unwrap().done) && need.is_none() {
             self.install = None; // the screen is back

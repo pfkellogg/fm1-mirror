@@ -1,6 +1,6 @@
 [package]
 name = "fm1-mirror"
-version = "1.3.37"
+version = "1.3.38"
 edition = "2021"
 description = "Shows the M-VAVE FM-1's screen big, sent over USB by the FM-1 Big Screen firmware"
 
@@ -17,6 +17,7 @@ eframe = "=0.31.1"
 midir = "0.10"
 cpal = "0.15"
 claxon = "0.4"      # FLAC, for the Mellotron's strips
+lewton = "0.10"     # Ogg Vorbis, for the tours' voice (voice.rs)
 ureq = "2"          # the list of Mellotron sounds online, and their downloads
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"

@@ -1,0 +1,27 @@
+# Learn SLOOP in 3 minutes. From SLOOP's own guide (GUIDE.md, isod89). One step a line: an action, a tab, what's said.
+# Actions: say (nothing pressed), tap BUTTON, turn KNOB CLICKS, prep (stop if playing, to the tracks screen),
+# finish (play again if it was playing). Only pages are opened and knobs turned back: nothing is recorded, saved or cleared.
+name	SLOOP
+match	SLOOP
+prep EDIT HOME	This is SLOOP, by isod89: a live groovebox for the FM-1. In about three minutes you'll know your way around. Press Stop any time.
+say	The main screen shows four tracks. Tracks one to three are synths. Track four is the drum machine, with sixteen drum sounds on the white keys.
+turn ALGORITHM 1	The ALGORITHM knob picks the track. Here is the next one.
+turn ALGORITHM -1	And back.
+say	The PRESETS knob changes the selected track's sound. I won't turn it, so your sound stays as it is.
+say	On this screen, knob two is the track's level, and knob four its pan. The SELECT knob sets the tempo.
+tap ENV	ENV is the envelope: attack, decay, sustain and release, on knobs one to four.
+tap LFO	LFO is a slow wobble: its rate, wave, phase and fade. Its next page says what it moves.
+tap EDIT	EDIT is the sound itself. Each of the twelve engines has its own controls here.
+turn SELECT 1	The SELECT knob turns the pages of a button. This is the next page.
+turn SELECT -1	And back. Tapping a button again also turns its page.
+tap FX	FX is the effects: drive, chorus, delay and reverb. Its other pages have a filter, a slicer and an insert effect.
+tap SEL	SEL is the key, the scale, and one-finger chords.
+tap ARP	ARP is the arpeggiator, with fifteen modes.
+tap SEQ	SEQ is the step sequencer. Its NOTES page is a piano roll.
+tap GLO	GLO is global: tempo, swing, the click, and the MIDI settings.
+tap HOME	HOME brings you back to the tracks.
+say	To record, press REC, play, and press REC again on the one. On the record screen, with QUANT off, your own timing is kept.
+say	PLAY starts and stops the loop. Hold REC for two seconds to clear a track. EDIT with OCT minus is undo.
+say	Hold a button and press a white key for its shortcuts. Hold GLO with keys one to four to mute a track, five to eight to solo one.
+say	SAVE keeps four sections, A to D. And SLOOP saves your loop by itself whenever you stop.
+finish	That's SLOOP. Its full guide is on its GitHub page, by isod89. Have fun.

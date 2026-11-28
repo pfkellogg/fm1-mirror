@@ -1,0 +1,8 @@
+# The tour for a firmware that has none yet: nothing is pressed, only the FM-1's panel is named.
+name	this firmware
+match	*
+say	There's no tour for this firmware yet, so here is the FM-1's panel, without pressing anything.
+say	Along the top are eight knobs: SELECT, ALGORITHM, knobs one to four, PRESETS, and MASTER for the volume.
+say	Below them are fourteen buttons: OCT minus and OCT plus, FX, SEL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY and REC.
+say	What each one does is up to the firmware. Its author's guide tells you, and Big Screen shows its screen big while you try.
+say	More tours are coming. Learn works today with SLOOP.

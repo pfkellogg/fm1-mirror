@@ -1,0 +1,27 @@
+# Learn h1 (handy-1) in 3 minutes. From h1's own README (Hotkeys, LAYERS), Jake Handy, MIT; built on fm1-base by
+# Charles Vestal. h1 names its USB port "h1 FM-1". Only pages are opened and things turned back: nothing recorded,
+# saved or cleared (no REC, no SAVE, no holds).
+name	h1
+match	h1
+prep HOME	This is h1, or handy-1, by Jake Handy, built on fm1-base by Charles Vestal. Sixteen instruments, each a full-screen moving picture that you play. About three minutes. Press Stop any time.
+say	The PRESETS knob changes the instrument. I won't turn it, so yours stays as it is.
+turn ALGORITHM 1	The ALGORITHM knob picks one of the instrument's eight algorithms. Each keeps its own four knob settings.
+turn ALGORITHM -1	And back.
+say	On the home screen, knobs one to four are the instrument's four live controls: they shape the sound and the picture together. The SELECT knob is the tempo.
+tap EDIT	EDIT pins the knob strip, so you can see what the four knobs are doing.
+tap EDIT	Pressed again, the strip goes away.
+tap FX	FX, SEL, ENV, LFO, GLO, ARP and SEQ each open a settings page. This is FX. On a page, the four knobs are its four columns.
+turn SELECT 1	The SELECT knob moves on to the next page.
+turn SELECT -1	And back.
+tap HOME	HOME, or the same button again, goes back to the picture.
+tap ENV	ENV is the envelope.
+tap ENV	Pressed again, it goes back home.
+tap ARP	ARP is the arpeggiator.
+tap HOME	And home.
+tap SEQ	SEQ is the sequencer: a loop recorder, and a step sequencer. Hold SEQ to swap between the two.
+tap HOME	And home.
+say	OCT minus and OCT plus move two octaves each way. Press both for the middle octave.
+say	To record a loop, REC arms a take, REC again closes it, and again plays over it. PLAY stops and starts the loop, and it's kept through a power-off.
+say	With LAYERS on, each take keeps its own instrument: record a bass, change the instrument, and play over it. Hold PLAY to mute or solo the layers on the white keys.
+say	Hold GLO for the metronome. Hold REC to clear the loop. Hold HOME to silence everything. And everything saves by itself.
+finish	That's h1, by Jake Handy. Its full guide is on its GitHub page. Have fun.

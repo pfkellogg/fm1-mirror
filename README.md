@@ -229,6 +229,14 @@ close FM-1 Big Screen on the tablet before connecting the Mac, and the other way
   listen to the FM-1 and the computer together. For demos: `FM1_DOUBLE=1` starts with it on, `FM1_DOUBLE_REC=file`
   writes the FM-1's sound and the copy side by side (raw 32-bit float, 48 kHz, stereo). Video:
   [Double Tracking in One Click on the M-VAVE FM-1](https://youtu.be/olhb0ZMjPMM).
+- **Learn this firmware**, from 1.3.38 (desktop): **Learn** in the bar (or the **L** key) gives a spoken tour of the
+  firmware on your FM-1, about three minutes, slow and relaxed. Each step is said, then that button is pressed or that
+  knob turned for you, so the page shows big on Big Screen, with a pause to look; a caption shows the words and a
+  **Stop** button (it never covers the FM-1's screen). It only opens pages and turns things back: it never records,
+  saves, clears or changes your sound, and a loop that was playing is stopped first and started again at the end.
+  Tours so far: **SLOOP** (Felucca family) and **h1** (fm1-base family); other firmwares get a tour of the FM-1's
+  panel that presses nothing. The narrator's voice (about 0.7 MB a tour) is downloaded the first time a tour runs and
+  kept; without it, the computer's own voice says the words. A tour is one small text file in `tours/`.
 - **The spyglass follows every source**, from 1.3.36 (desktop): every MIDI input plugged in (keyboards, pads, a DAW, other
   apps; shown only, never passed on), and, while no MIDI notes are coming, the notes **heard** in the FM-1's own USB
   sound, so a firmware's sequencer or arpeggio shows even when it sends no MIDI (SLOOP with OUT on KEYS, say). From
