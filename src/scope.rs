@@ -54,6 +54,12 @@ impl Ring {
         }
     }
 
+    /// The last `n` samples (oldest first) and their rate, for the pitch.
+    pub fn recent(&self, n: usize) -> (Vec<f32>, f32) {
+        let n = n.min(KEEP);
+        ((KEEP - n..KEEP).map(|i| self.at(i)).collect(), self.rate)
+    }
+
     /// Hearing it now.
     pub fn listening(&self) -> bool {
         self.last.is_some_and(|t| t.elapsed() < STALE)

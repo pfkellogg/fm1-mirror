@@ -657,7 +657,7 @@ fn current() -> &'static Mutex<Option<Arc<Mutex<Engine>>>> {
 /// This computer's own sound: the default output, unless that's the FM-1 itself (then the first other one).
 /// FM1_MELLOTRON_OUTPUT=name picks another output by (part of) its name, e.g. a loopback device for recording a
 /// demo, without changing the computer's sound settings.
-fn output() -> Option<cpal::Device> {
+pub(crate) fn output() -> Option<cpal::Device> {
     let host = cpal::default_host();
     if let Ok(want) = std::env::var("FM1_MELLOTRON_OUTPUT") {
         let want = want.to_lowercase();

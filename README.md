@@ -218,6 +218,20 @@ It's slower than USB but follows the screen well. USB comes first whenever the F
 and firmware is only ever installed over USB. The FM-1 takes one Bluetooth connection at a time, so
 close FM-1 Big Screen on the tablet before connecting the Mac, and the other way round.
 
+- **Double**, from 1.3.36 (desktop): double tracking in one click, with **any** firmware. **Double** in the bar (or the
+  **D** key) plays a second take of the FM-1's sound on this computer: a copy 25 ms late, wandering a little out of tune,
+  to the right, so with the FM-1 itself you hear two takes, like Abbey Road's ADT (Ken Townsend, 1966). It works on the
+  FM-1's USB sound, so it needs no firmware setting: on SLOOP the same by hand is EDIT, VOICE, UNI and DTUNE, or two
+  tracks, two pans and QUANT off, and other firmwares hide it elsewhere or don't have it. While it's on, four sliders float
+  above the bar (they never shrink the FM-1's screen): **Delay** (5 to 50 ms, how late), **Drift** (0 to 5 ms, how out of
+  tune), **Level** (0 to 150 %, how loud), **Width** (0 to 100 %, from the middle to hard right), and **Reset**; they're
+  remembered. The copy plays on the computer's sound (the Mellotron's output; `FM1_MELLOTRON_OUTPUT` picks another), so
+  listen to the FM-1 and the computer together. For demos: `FM1_DOUBLE=1` starts with it on, `FM1_DOUBLE_REC=file`
+  writes the FM-1's sound and the copy side by side (raw 32-bit float, 48 kHz, stereo).
+- **The spyglass follows every source**, from 1.3.36 (desktop): every MIDI input plugged in (keyboards, pads, a DAW, other
+  apps; shown only, never passed on), and, while no MIDI notes are coming, the notes **heard** in the FM-1's own USB
+  sound, so a firmware's sequencer or arpeggio shows even when it sends no MIDI (SLOOP with OUT on KEYS, say).
+
 **On Android**, [FM-1 Big Screen + Spyglass](https://github.com/pfkellogg/fm1-mirror-spyglass-android) does all of this on a tablet or phone,
 Bluetooth included. Watch it: [FM-1 Mirror + Spyglass for Android](https://youtu.be/XDqrabQf5uY).
 

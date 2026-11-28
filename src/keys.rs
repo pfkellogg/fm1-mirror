@@ -20,11 +20,15 @@ pub struct Played {
     first_velocity: Option<u8>,
     velocity_varies: bool,
     pub note_ons: u64,
+    /// When the last MIDI note came (heard notes wait while MIDI is playing: it's exact).
+    midi_at: Option<std::time::Instant>,
+    /// The note heard in the FM-1's sound (pitch.rs), held as a key while it sounds.
+    heard: Option<u8>,
 }
 
 impl Default for Played {
     fn default() -> Played {
-        Played { down: [false; 128], last_note: None, last_velocity: 0, first_velocity: None, velocity_varies: false, note_ons: 0 }
+        Played { down: [false; 128], last_note: None, last_velocity: 0, first_velocity: None, velocity_varies: false, note_ons: 0, midi_at: None, heard: None }
     }
 }
 
@@ -33,6 +37,7 @@ impl Played {
         let note = note & 127;
         match kind {
             0x90 if value > 0 => {
+                self.midi_at = Some(std::time::Instant::now());
                 self.down[note as usize] = true;
                 self.last_note = Some(note);
                 self.last_velocity = value;
@@ -46,6 +51,29 @@ impl Played {
             0x80 | 0x90 => self.down[note as usize] = false,
             0xB0 if note == 123 || note == 120 => self.down = [false; 128],
             _ => {}
+        }
+    }
+
+    /// A note heard in the FM-1's sound (None: none now). Shown like a key held, unless MIDI notes came in the last
+    /// two seconds (then those are what's playing, exactly).
+    pub fn heard(&mut self, note: Option<u8>) {
+        if self.midi_at.is_some_and(|t| t.elapsed().as_secs_f32() < 2.0) {
+            if let Some(h) = self.heard.take() {
+                self.down[h as usize] = false;
+            }
+            return;
+        }
+        if note == self.heard {
+            return;
+        }
+        if let Some(h) = self.heard.take() {
+            self.down[h as usize] = false;
+        }
+        if let Some(n) = note {
+            self.down[n as usize] = true;
+            self.last_note = Some(n);
+            self.note_ons += 1;
+            self.heard = Some(n);
         }
     }
 

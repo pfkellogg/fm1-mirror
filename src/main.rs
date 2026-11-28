@@ -13,13 +13,16 @@ mod chord;
 mod debug;
 #[cfg(feature = "debugger")]
 mod debugui;
+mod double;
 mod fm1base;
 mod glass;
 mod glyphs;
 mod install;
 mod keys;
 mod knobs;
+mod listen;
 mod mellotron;
+mod pitch;
 mod rich;
 mod scope;
 mod shuttle;
@@ -461,6 +464,15 @@ struct App {
     sh_next: Instant,
     sh_presses: shuttle::Presses,
     sh_toast: Option<(String, Instant)>,
+    /// Double (double.rs): the FM-1's sound double-tracked, while kept.
+    double: Option<double::Double>,
+    /// The spyglass's other sources: every MIDI input (listen.rs), and notes heard in the FM-1's sound (pitch.rs).
+    listen: listen::Listen,
+    follow: pitch::Follow,
+    heard_at: Instant,
+    /// (the Double sliders are loaded with the settings: double.rs keeps them)
+    #[allow(dead_code)]
+    double_set: (),
     sh_turned: (usize, i32, Instant),
     sh_speak: bool,
     sh_was: bool,
@@ -587,8 +599,20 @@ impl App {
             sh_next: Instant::now(),
             sh_presses: shuttle::Presses::default(),
             sh_toast: None,
+            double: None,
+            listen: listen::Listen::default(),
+            follow: pitch::Follow::default(),
+            heard_at: Instant::now(),
             sh_turned: (2, 0, Instant::now()),
             sh_speak: saved["voice"].as_bool().unwrap_or(false),   // the Voice button: off until turned on
+            double_set: {
+                // the Double sliders, as left last time
+                let v: Vec<u32> = saved["double_sliders"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as u32)).collect()).unwrap_or_default();
+                let v = if v.len() == 4 { v } else { double::DEFAULTS.to_vec() };
+                for (s, x) in [&double::DELAY, &double::DRIFT, &double::LEVEL, &double::WIDTH].iter().zip(v) {
+                    s.store(x, std::sync::atomic::Ordering::Relaxed);
+                }
+            },
             sh_was: false,
             panel_held: 0,
             glass_at: saved["spyglass_x"].as_f64().zip(saved["spyglass_y"].as_f64()).map(|(x, y)| (x as f32, y as f32)),
@@ -647,7 +671,7 @@ impl App {
     fn store(&self) {
         let Some(path) = settings_path() else { return };
         let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on, "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak });
+        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on, "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
         #[cfg(feature = "debugger")]
         {
             s["debugger_dark"] = json!(debugui::is_dark());
@@ -800,6 +824,92 @@ impl App {
         self.sh_toast = Some((if self.sh_speak { "Voice on" } else { "Voice off" }.into(), Instant::now()));
         if self.sh_speak {
             shuttle::say("Voice on");
+        }
+    }
+
+    /// The Double sliders (how late, how out of tune, how loud, how wide), floating just above the bar while it
+    /// shows: they never take room from the FM-1's screen.
+    fn double_panel(&mut self, ctx: &egui::Context) {
+        if self.double.is_none() {
+            return;
+        }
+        egui::Area::new(egui::Id::new("double_sliders"))
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -self.bar_h - 6.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Double").strong());
+                        ui.spacing_mut().slider_width = 110.0;
+                        let mut changed = false;
+                        let mut slide = |ui: &mut egui::Ui, a: &std::sync::atomic::AtomicU32, range: std::ops::RangeInclusive<f32>, scale: f32, name: &str, unit: &str, tip: &str| {
+                            let mut v = a.load(std::sync::atomic::Ordering::Relaxed) as f32 / scale;
+                            let r = ui.add(egui::Slider::new(&mut v, range).text(name).suffix(unit).max_decimals(1)).on_hover_text(tip);
+                            if r.changed() {
+                                a.store((v * scale).round() as u32, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            changed |= r.drag_stopped() || (r.changed() && !r.dragged());
+                        };
+                        ui.horizontal(|ui| {
+                            slide(ui, &double::DELAY, 5.0..=50.0, 10.0, "Delay", " ms", "How late the second take is");
+                            slide(ui, &double::DRIFT, 0.0..=5.0, 10.0, "Drift", " ms", "How much its timing wanders: how far out of tune it goes");
+                        });
+                        ui.horizontal(|ui| {
+                            slide(ui, &double::LEVEL, 0.0..=150.0, 1.0, "Level", "%", "How loud the second take is");
+                            slide(ui, &double::WIDTH, 0.0..=100.0, 1.0, "Width", "%", "Where it sits: 0 in the middle, 100 hard right");
+                        });
+                        if ui.button("Reset").on_hover_text("The Double sliders back to where they start").clicked() {
+                            for (s, x) in [&double::DELAY, &double::DRIFT, &double::LEVEL, &double::WIDTH].iter().zip(double::DEFAULTS) {
+                                s.store(x, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            changed = true;
+                        }
+                        if changed {
+                            self.store();
+                        }
+            
+                    });
+                });
+            });
+    }
+
+    /// The spyglass follows every source: all MIDI inputs, and (while no MIDI notes come) the notes heard in the FM-1's
+    /// sound, so a firmware's own sequencer shows too, whatever it sends.
+    fn spyglass_sources(&mut self, ctx: &egui::Context) {
+        if !self.glass_on {
+            return;
+        }
+        let skip = self.keys.as_ref().map(|k| k.name.clone());
+        self.listen.refresh(skip.as_deref(), &self.played, ctx);
+        if self.heard_at.elapsed() < Duration::from_millis(45) {
+            ctx.request_repaint_after(Duration::from_millis(45));
+            return;
+        }
+        self.heard_at = Instant::now();
+        let (samples, rate, live) = {
+            let r = self.sound_in.lock().unwrap();
+            let (s, rate) = r.recent(2048);
+            (s, rate, r.listening() && !FM1_DOWN.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        let now = if live { pitch::detect(&samples, rate).and_then(pitch::note) } else { None };
+        let held = self.follow.step(now);
+        self.played.lock().unwrap().heard(held);
+        if live {
+            ctx.request_repaint_after(Duration::from_millis(45));
+        }
+    }
+
+    /// Double (double.rs) on or off: the button, or the D key.
+    fn toggle_double(&mut self) {
+        if self.double.take().is_some() {
+            self.sh_say("Double off".into(), "Double off");
+        } else {
+            match double::Double::start() {
+                Ok(d) => {
+                    self.double = Some(d);
+                    self.sh_say("Double on: a second take of the FM-1".into(), "Double on");
+                }
+                Err(why) => self.sh_say(why.into(), why),
+            }
         }
     }
 
@@ -1885,6 +1995,11 @@ impl App {
                 self.lights_on = !self.lights_on;
                 self.store();
             }
+            if ui.selectable_label(self.double.is_some(), "Double")
+                .on_hover_text("Double track: a second copy of the FM-1's sound, a few milliseconds late and a hair out of tune, like a second take (Abbey Road's ADT). Any firmware: it plays on this computer's sound, with the FM-1 itself. Key: D")
+                .clicked() {
+                self.toggle_double();
+            }
             if ui.selectable_label(self.glass_on, "Spyglass").clicked() {
                 self.glass_on = !self.glass_on;
                 self.store();
@@ -2370,15 +2485,23 @@ impl eframe::App for App {
         if self.glass_on && self.glass_float && self.install.is_none() {
             self.float_window(ctx);
         }
-        let (moved, full_key, escape, mirror_key, smooth_key) = ctx.input(|i| {
+        let (moved, full_key, escape, mirror_key, smooth_key, double_key) = ctx.input(|i| {
             (
                 i.pointer.delta().length() > 0.0 || i.pointer.any_pressed(),
                 i.key_pressed(egui::Key::F),
                 i.key_pressed(egui::Key::Escape),
                 i.key_pressed(egui::Key::M),
                 i.key_pressed(egui::Key::S),
+                i.key_pressed(egui::Key::D),
             )
         });
+        // FM1_DOUBLE=1: Double on from the start (for filming a demo, as FM1_MELLOTRON_OUTPUT picks the output)
+        static DOUBLE_AT_START: std::sync::Once = std::sync::Once::new();
+        let mut at_start = false;
+        DOUBLE_AT_START.call_once(|| at_start = std::env::var("FM1_DOUBLE").is_ok_and(|v| v == "1"));
+        if double_key || (at_start && self.double.is_none()) {
+            self.toggle_double();
+        }
         if moved {
             self.last_move = Instant::now();
         }
@@ -2394,6 +2517,7 @@ impl eframe::App for App {
             self.toggle_smooth();
         }
         self.shuttle_frame(ctx);
+        self.spyglass_sources(ctx);
         let need = self.need();
         if self.install.as_ref().is_some_and(|p| p.lock().unwrap().done) && need.is_none() {
             self.install = None; // the screen is back
@@ -2407,6 +2531,7 @@ impl eframe::App for App {
                 .frame(egui::Frame::new().fill(Color32::from_gray(28)).inner_margin(egui::Margin::same(14)))
                 .show(ctx, |ui| self.buttons(ui, ctx));
             self.bar_h = shown.response.rect.height();
+            self.double_panel(ctx);
             ctx.request_repaint_after(BAR_FOR); // to hide them again
         } else {
             // hidden, but its room kept (dark): the FM-1's screen never changes size when the buttons come and go
