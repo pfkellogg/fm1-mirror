@@ -222,8 +222,9 @@ close FM-1 Big Screen on the tablet before connecting the Mac, and the other way
   **D** key) plays a second take of the FM-1's sound on this computer: a copy 25 ms late, wandering a little out of tune,
   to the right, so with the FM-1 itself you hear two takes, like Abbey Road's ADT (Ken Townsend, 1966). It works on the
   FM-1's USB sound, so it needs no firmware setting: on SLOOP the same by hand is EDIT, VOICE, UNI and DTUNE, or two
-  tracks, two pans and QUANT off, and other firmwares hide it elsewhere or don't have it. While it's on, four sliders float
-  above the bar (they never shrink the FM-1's screen): **Delay** (5 to 50 ms, how late), **Drift** (0 to 5 ms, how out of
+  tracks, two pans and QUANT off, and other firmwares hide it elsewhere or don't have it. While it's on, four sliders take the
+  bar's own strip (from 1.3.39: nothing covers the FM-1's screen or the knobs, and nothing shrinks; **Buttons** goes back
+  to the bar's buttons, **Sliders** there brings them back): **Delay** (5 to 50 ms, how late), **Drift** (0 to 5 ms, how out of
   tune), **Level** (0 to 150 %, how loud), **Width** (0 to 100 %, from the middle to hard right), and **Reset**; they're
   remembered. The copy plays on the computer's sound (the Mellotron's output; `FM1_MELLOTRON_OUTPUT` picks another), so
   listen to the FM-1 and the computer together. For demos: `FM1_DOUBLE=1` starts with it on, `FM1_DOUBLE_REC=file`
@@ -232,7 +233,7 @@ close FM-1 Big Screen on the tablet before connecting the Mac, and the other way
 - **Learn this firmware**, from 1.3.38 (desktop): **Learn** in the bar (or the **L** key) gives a spoken tour of the
   firmware on your FM-1, about three minutes, slow and relaxed. Each step is said, then that button is pressed or that
   knob turned for you, so the page shows big on Big Screen, with a pause to look; a caption shows the words and a
-  **Stop** button (it never covers the FM-1's screen). It only opens pages and turns things back: it never records,
+  **Stop** button in the bar's own strip (it never covers the FM-1's screen or the knobs). It only opens pages and turns things back: it never records,
   saves, clears or changes your sound, and a loop that was playing is stopped first and started again at the end.
   Tours so far: **SLOOP** (Felucca family) and **h1** (fm1-base family); other firmwares get a tour of the FM-1's
   panel that presses nothing. The narrator's voice (about 0.7 MB a tour) is downloaded the first time a tour runs and

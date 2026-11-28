@@ -477,6 +477,8 @@ struct App {
     /// The tour's caption (its step, its words), shown in the bottom bar's room; Stop clicked there.
     tour_caption: Option<(String, String)>,
     tour_stop: bool,
+    /// Double on: the bottom bar's room shows its sliders (else the buttons).
+    double_view: bool,
     /// The narrator's line playing now (voice.rs), kept until the next one.
     voice_out: Option<cpal::Stream>,
     follow: pitch::Follow,
@@ -616,6 +618,7 @@ impl App {
             tour_wanted: None,
             tour_caption: None,
             tour_stop: false,
+            double_view: false,
             voice_out: None,
             follow: pitch::Follow::default(),
             heard_at: Instant::now(),
@@ -843,49 +846,49 @@ impl App {
         }
     }
 
-    /// The Double sliders (how late, how out of tune, how loud, how wide), floating just above the bar while it
-    /// shows: they never take room from the FM-1's screen.
-    fn double_panel(&mut self, ctx: &egui::Context) {
-        if self.double.is_none() {
-            return;
-        }
-        egui::Area::new(egui::Id::new("double_sliders"))
-            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -self.bar_h - 6.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Double").strong());
-                        ui.spacing_mut().slider_width = 110.0;
-                        let mut changed = false;
-                        let mut slide = |ui: &mut egui::Ui, a: &std::sync::atomic::AtomicU32, range: std::ops::RangeInclusive<f32>, scale: f32, name: &str, unit: &str, tip: &str| {
-                            let mut v = a.load(std::sync::atomic::Ordering::Relaxed) as f32 / scale;
-                            let r = ui.add(egui::Slider::new(&mut v, range).text(name).suffix(unit).max_decimals(1)).on_hover_text(tip);
-                            if r.changed() {
-                                a.store((v * scale).round() as u32, std::sync::atomic::Ordering::Relaxed);
-                            }
-                            changed |= r.drag_stopped() || (r.changed() && !r.dragged());
-                        };
-                        ui.horizontal(|ui| {
-                            slide(ui, &double::DELAY, 5.0..=50.0, 10.0, "Delay", " ms", "How late the second take is");
-                            slide(ui, &double::DRIFT, 0.0..=5.0, 10.0, "Drift", " ms", "How much its timing wanders: how far out of tune it goes");
-                        });
-                        ui.horizontal(|ui| {
-                            slide(ui, &double::LEVEL, 0.0..=150.0, 1.0, "Level", "%", "How loud the second take is");
-                            slide(ui, &double::WIDTH, 0.0..=100.0, 1.0, "Width", "%", "Where it sits: 0 in the middle, 100 hard right");
-                        });
-                        if ui.button("Reset").on_hover_text("The Double sliders back to where they start").clicked() {
-                            for (s, x) in [&double::DELAY, &double::DRIFT, &double::LEVEL, &double::WIDTH].iter().zip(double::DEFAULTS) {
-                                s.store(x, std::sync::atomic::Ordering::Relaxed);
-                            }
-                            changed = true;
-                        }
-                        if changed {
-                            self.store();
-                        }
-            
-                    });
-                });
+    /// The Double sliders (how late, how out of tune, how loud, how wide), in the bottom bar's own room while Double
+    /// is on: two rows, Reset, and the way back to the buttons. Nothing covers the FM-1's screen, nothing shrinks it.
+    fn double_sliders(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                if ui.add_sized([140.0, 32.0], egui::Button::new("Double off").wrap_mode(egui::TextWrapMode::Extend)).clicked() {
+                    self.toggle_double();
+                }
+                if ui.add_sized([140.0, 32.0], egui::Button::new("Buttons").wrap_mode(egui::TextWrapMode::Extend)).on_hover_text("The bar's buttons (Sliders there brings these back)").clicked() {
+                    self.double_view = false;
+                }
             });
+            ui.vertical(|ui| {
+                        ui.spacing_mut().slider_width = 110.0;
+                let mut changed = false;
+                let mut slide = |ui: &mut egui::Ui, a: &std::sync::atomic::AtomicU32, range: std::ops::RangeInclusive<f32>, scale: f32, name: &str, unit: &str, tip: &str| {
+                    let mut v = a.load(std::sync::atomic::Ordering::Relaxed) as f32 / scale;
+                    let r = ui.add(egui::Slider::new(&mut v, range).text(name).suffix(unit).max_decimals(1)).on_hover_text(tip);
+                    if r.changed() {
+                        a.store((v * scale).round() as u32, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    changed |= r.drag_stopped() || (r.changed() && !r.dragged());
+                };
+                ui.horizontal(|ui| {
+                    slide(ui, &double::DELAY, 5.0..=50.0, 10.0, "Delay", " ms", "How late the second take is");
+                    slide(ui, &double::DRIFT, 0.0..=5.0, 10.0, "Drift", " ms", "How much its timing wanders: how far out of tune it goes");
+                });
+                ui.horizontal(|ui| {
+                    slide(ui, &double::LEVEL, 0.0..=150.0, 1.0, "Level", "%", "How loud the second take is");
+                    slide(ui, &double::WIDTH, 0.0..=100.0, 1.0, "Width", "%", "Where it sits: 0 in the middle, 100 hard right");
+                });
+                if ui.button("Reset").on_hover_text("The Double sliders back to where they start").clicked() {
+                    for (s, x) in [&double::DELAY, &double::DRIFT, &double::LEVEL, &double::WIDTH].iter().zip(double::DEFAULTS) {
+                        s.store(x, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    changed = true;
+                }
+                        if changed {
+                    self.store();
+                }
+            
+            });
+        });
     }
 
     /// The spyglass follows every source: all MIDI inputs, and (while no MIDI notes come) the notes heard in the FM-1's
@@ -1016,6 +1019,7 @@ impl App {
             match double::Double::start() {
                 Ok(d) => {
                     self.double = Some(d);
+                    self.double_view = true;
                     self.sh_say("Double on: a second take of the FM-1".into(), "Double on");
                 }
                 Err(why) => self.sh_say(why.into(), why),
@@ -2110,6 +2114,9 @@ impl App {
                 .clicked() {
                 self.toggle_double();
             }
+            if self.double.is_some() && ui.button("Sliders").on_hover_text("Double's sliders: Delay, Drift, Level, Width").clicked() {
+                self.double_view = true;
+            }
             if ui.selectable_label(self.tour.is_some(), if self.tour.is_some() { "Stop tour" } else { "Learn" })
                 .on_hover_text("Learn this firmware: a spoken tour of the firmware on your FM-1, about three minutes. It opens each page for you (nothing is recorded, saved or cleared). Key: L")
                 .clicked() {
@@ -2663,12 +2670,17 @@ impl eframe::App for App {
                         });
                     });
                 });
+        } else if self.double.is_some() && self.double_view && self.bar_h > 0.0 && !showing_help
+            && self.last_move.elapsed() < BAR_FOR {
+            egui::TopBottomPanel::bottom("buttons").exact_height(self.bar_h).show_separator_line(false)
+                .frame(egui::Frame::new().fill(Color32::from_gray(28)).inner_margin(egui::Margin::same(10)))
+                .show(ctx, |ui| self.double_sliders(ui));
+            ctx.request_repaint_after(BAR_FOR);
         } else if showing_help || self.last_move.elapsed() < BAR_FOR || self.bar_h == 0.0 {
             let shown = egui::TopBottomPanel::bottom("buttons")
                 .frame(egui::Frame::new().fill(Color32::from_gray(28)).inner_margin(egui::Margin::same(14)))
                 .show(ctx, |ui| self.buttons(ui, ctx));
             self.bar_h = shown.response.rect.height();
-            self.double_panel(ctx);
             ctx.request_repaint_after(BAR_FOR); // to hide them again
         } else {
             // hidden, but its room kept (dark): the FM-1's screen never changes size when the buttons come and go
