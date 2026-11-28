@@ -2343,7 +2343,7 @@ impl App {
         if r.drag_stopped() || grip.drag_stopped() || (moved && !r.dragged()) {
             self.store();
         }
-        let sound = mellotron::label().or_else(|| self.shared.lock().unwrap().sound.clone());
+        let sound = mellotron::label().or_else(|| self.shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
         self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
         if ui.rect_contains_pointer(Rect::from_center_size(c, vec2(d, d))) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
@@ -2381,10 +2381,12 @@ fn hear(sound_in: &Mutex<scope::Ring>, glass: &glass::Glass) -> (bool, Option<Ve
     let ring = sound_in.lock().unwrap();
     let fm1_heard = !FM1_DOWN.load(std::sync::atomic::Ordering::Relaxed) && ring.listening();
     let fm1 = if fm1_heard { glass.hz().and_then(|hz| ring.wave(hz)) } else { None };
+    // Double on: the copy's wave in gold beside the FM-1's (the second take)
+    let dbl = if double::is_on() { glass.hz().and_then(|hz| double::HEARD.lock().unwrap().wave(hz)) } else { None };
     match (mel, fm1_heard) {
         (Some(m), true) => (true, fm1, Some(m)),   // both: the FM-1's, and the Mellotron's over it
         (Some(m), false) => (true, Some(m), None), // the Mellotron's own sound
-        (None, _) => (ring.listening(), glass.hz().and_then(|hz| ring.wave(hz)), None),
+        (None, _) => (ring.listening(), glass.hz().and_then(|hz| ring.wave(hz)), dbl),
     }
 }
 
@@ -2403,7 +2405,7 @@ fn float_ui(ctx: &egui::Context, float: &Mutex<Float>, played: &Mutex<keys::Play
         f.at = at;
         f.dirty = true;
     }
-    let sound = mellotron::label().or_else(|| shared.lock().unwrap().sound.clone());
+    let sound = mellotron::label().or_else(|| shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
         let area = ui.max_rect();
         let (c, d) = (area.center(), f.size);

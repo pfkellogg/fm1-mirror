@@ -80,6 +80,21 @@ pub struct Double {
     _output: cpal::Stream,
 }
 
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The copy as made, for the spyglass (its second, gold wave: the second take).
+pub static HEARD: std::sync::LazyLock<Mutex<crate::scope::Ring>> = std::sync::LazyLock::new(Default::default);
+
+/// Double is playing now (the spyglass says so and shows the copy's wave).
+pub fn is_on() -> bool {
+    ON.load(Ordering::Relaxed)
+}
+
+impl Drop for Double {
+    fn drop(&mut self) {
+        ON.store(false, Ordering::Relaxed);
+    }
+}
+
 /// FM1_DOUBLE_REC=file: the FM-1's sound and the copy, as made, side by side (f32 little-endian pairs at the FM-1's
 /// rate), for filming a demo: what Double does, without a loopback recorder.
 fn rec_file() -> Option<std::io::BufWriter<std::fs::File>> {
@@ -90,10 +105,12 @@ fn rec_file() -> Option<std::io::BufWriter<std::fs::File>> {
 fn take<T: Copy>(adt: &Mutex<Adt>, pipe: &Mutex<Pipe>, rec: &Mutex<Option<std::io::BufWriter<std::fs::File>>>, data: &[T], channels: usize, s: impl Fn(T) -> f32) {
     let (Ok(mut a), Ok(mut p)) = (adt.lock(), pipe.lock()) else { return };
     let mut r = rec.lock().ok();
+    let mut copies = Vec::with_capacity(data.len() / channels.max(1));
     for frame in data.chunks(channels.max(1)) {
         let mono = frame.iter().map(|&v| s(v)).sum::<f32>() / frame.len() as f32;
         let y = a.next(mono);
         p.q.push_back(y);
+        copies.push(y);
         if let Some(Some(w)) = r.as_deref_mut() {
             use std::io::Write;
             let _ = w.write_all(&mono.to_le_bytes());
@@ -103,6 +120,10 @@ fn take<T: Copy>(adt: &Mutex<Adt>, pipe: &Mutex<Pipe>, rec: &Mutex<Option<std::i
     if let Some(Some(w)) = r.as_deref_mut() {
         use std::io::Write;
         let _ = w.flush();
+    }
+    if let Ok(mut h) = HEARD.try_lock() {
+        let loud = copies.iter().fold(0.0f32, |m, v| m.max(v.abs())) > 0.002;
+        h.take(&copies, a.rate, loud);
     }
     // never more than ~200 ms behind (the output stopped or runs slow): drop the oldest
     let most = (a.rate * 0.2) as usize;
@@ -198,6 +219,7 @@ impl Double {
         .map_err(|_| "Can't open this computer's sound")?;
         input.play().map_err(|_| "Can't hear the FM-1's USB sound")?;
         output.play().map_err(|_| "Can't open this computer's sound")?;
+        ON.store(true, Ordering::Relaxed);
         Ok(Double { _input: input, _output: output })
     }
 }

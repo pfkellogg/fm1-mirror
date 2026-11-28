@@ -230,7 +230,8 @@ close FM-1 Big Screen on the tablet before connecting the Mac, and the other way
   writes the FM-1's sound and the copy side by side (raw 32-bit float, 48 kHz, stereo).
 - **The spyglass follows every source**, from 1.3.36 (desktop): every MIDI input plugged in (keyboards, pads, a DAW, other
   apps; shown only, never passed on), and, while no MIDI notes are coming, the notes **heard** in the FM-1's own USB
-  sound, so a firmware's sequencer or arpeggio shows even when it sends no MIDI (SLOOP with OUT on KEYS, say).
+  sound, so a firmware's sequencer or arpeggio shows even when it sends no MIDI (SLOOP with OUT on KEYS, say). From
+  1.3.37, with Double on, its label says "+ Double" and the copy's wave shows in gold over the FM-1's blue one.
 
 **On Android**, [FM-1 Big Screen + Spyglass](https://github.com/pfkellogg/fm1-mirror-spyglass-android) does all of this on a tablet or phone,
 Bluetooth included. Watch it: [FM-1 Mirror + Spyglass for Android](https://youtu.be/XDqrabQf5uY).
