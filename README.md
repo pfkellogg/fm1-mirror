@@ -227,7 +227,8 @@ close FM-1 Big Screen on the tablet before connecting the Mac, and the other way
   tune), **Level** (0 to 150 %, how loud), **Width** (0 to 100 %, from the middle to hard right), and **Reset**; they're
   remembered. The copy plays on the computer's sound (the Mellotron's output; `FM1_MELLOTRON_OUTPUT` picks another), so
   listen to the FM-1 and the computer together. For demos: `FM1_DOUBLE=1` starts with it on, `FM1_DOUBLE_REC=file`
-  writes the FM-1's sound and the copy side by side (raw 32-bit float, 48 kHz, stereo).
+  writes the FM-1's sound and the copy side by side (raw 32-bit float, 48 kHz, stereo). Video:
+  [Double Tracking in One Click on the M-VAVE FM-1](https://youtu.be/olhb0ZMjPMM).
 - **The spyglass follows every source**, from 1.3.36 (desktop): every MIDI input plugged in (keyboards, pads, a DAW, other
   apps; shown only, never passed on), and, while no MIDI notes are coming, the notes **heard** in the FM-1's own USB
   sound, so a firmware's sequencer or arpeggio shows even when it sends no MIDI (SLOOP with OUT on KEYS, say). From
