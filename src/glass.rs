@@ -121,33 +121,42 @@ impl Glass {
         if let Some(sound) = sound {
             // The sound's name across the top of the glass: warm gold letters, a little spaced, on a rounded band of
             // dark smoked glass with a thin brass edge (the rim's), a soft highlight on its upper half.
-            let room = d * 0.5;
+            let text = if sound.contains('\n') { sound.to_string() } else { two_lines(&format!("\u{266a}  {sound}")) };
             let job = |size: f32, color: Color32| {
                 let mut j = egui::text::LayoutJob::default();
-                j.append(&format!("\u{266a}  {sound}"), 0.0, egui::TextFormat {
+                j.halign = egui::Align::Center;
+                j.append(&text, 0.0, egui::TextFormat {
                     font_id: FontId::proportional(size),
                     color,
-                    extra_letter_spacing: size * 0.06,
+                    extra_letter_spacing: size * 0.04,
                     ..Default::default()
                 });
                 j
             };
-            let mut size = (d * 0.06).max(12.0);
-            let w = p.fonts(|f| f.layout_job(job(size, SOUND))).size().x;
-            if w > room {
-                size *= room / w;
+            // Inside the glass: its bottom just above the note's name, as big as the glass is wide where it sits.
+            let (inner, bottom) = (d * 0.45, -d * 0.18);
+            let mut size = (d * 0.085).max(12.0);
+            for _ in 0..40 {
+                let gs = p.fonts(|f| f.layout_job(job(size, SOUND))).size();
+                let (bw, h) = (gs.x + size * 1.2, gs.y + size * 0.4);
+                let top = -bottom + h; // how far above the centre its top is
+                let half = if top < inner { (inner * inner - top * top).sqrt() - d * 0.015 } else { 0.0 };
+                if bw / 2.0 <= half || size <= 9.0 {
+                    break;
+                }
+                size *= 0.95;
             }
             let g = p.fonts(|f| f.layout_job(job(size, SOUND)));
-            let at = c + vec2(0.0, -d * 0.325);
-            let band = Rect::from_center_size(at, vec2(g.size().x + size * 1.4, g.size().y + size * 0.5));
-            let round = CornerRadius::same((band.height() / 2.0).min(255.0) as u8);
+            let at = c + vec2(0.0, bottom - (g.size().y + size * 0.4) / 2.0);
+            let band = Rect::from_center_size(at, vec2(g.size().x + size * 1.2, g.size().y + size * 0.4));
+            let round = CornerRadius::same((size.min(band.height() / 2.0)).min(255.0) as u8);
             p.rect_filled(band.translate(vec2(0.0, 2.0)), round, Color32::from_black_alpha(90));   // its shadow
             p.rect_filled(band, round, SOUND_GLASS);
             let upper = Rect::from_min_max(band.min + vec2(2.0, 2.0), Pos2::new(band.max.x - 2.0, band.center().y));
-            p.rect_filled(upper, CornerRadius::same(((upper.height()).min(255.0)) as u8), SOUND_SHINE);
+            p.rect_filled(upper, CornerRadius::same((size * 0.8).min(255.0) as u8), SOUND_SHINE);
             p.rect_stroke(band, round, Stroke::new(1.25_f32, BRASS_LIGHT), egui::StrokeKind::Inside);
             p.rect_stroke(band.shrink(1.25), round, Stroke::new(1.0_f32, Color32::from_black_alpha(140)), egui::StrokeKind::Inside);
-            let top_left = at - g.size() / 2.0;
+            let top_left = Pos2::new(at.x, at.y - g.size().y / 2.0);   // (centred lines: x is their middle)
             p.galley(top_left + vec2(0.0, 1.0), p.fonts(|f| f.layout_job(job(size, Color32::from_black_alpha(200)))), Color32::BLACK);
             p.galley(top_left + vec2(0.45, 0.0), g.clone(), SOUND);    // (twice, a hair apart: a touch bolder)
             p.galley(top_left, g, SOUND);
@@ -172,7 +181,7 @@ impl Glass {
         let size = if matches!(self.shown, Some(Shown::Chord { .. })) { d * 0.10 } else { d * 0.115 };
         if !name.is_empty() {
             let g = fit(name, size, d * 0.72);
-            p.galley(c + vec2(0.0, -d * 0.215) - g.size() / 2.0, g, TEXT);
+            p.galley(c + vec2(0.0, -d * 0.13) - g.size() / 2.0, g, TEXT);
         }
         let w = d * if hearing { 0.42 } else { 0.45 };
         let staff_x = if hearing { -d * 0.165 } else { 0.0 };
@@ -260,4 +269,24 @@ mod hold_tests {
         g.tick(&played);
         assert!(g.shown.is_some() && g.released.is_none(), "a new note shows again");
     }
+}
+
+/// A long header on two lines, broken at the separator (" › ", " · ", " → ") that leaves them most even; short ones
+/// (or none to break at) as they are.
+fn two_lines(t: &str) -> String {
+    if t.chars().count() <= 22 {
+        return t.to_string();
+    }
+    let mut best: Option<(usize, String)> = None;
+    for sep in [" \u{00B7} ", " \u{203A} ", " \u{2192} "] {
+        for (i, _) in t.match_indices(sep) {
+            let (a, b) = (&t[..i], &t[i + sep.len()..]);
+            let a = if sep.contains('\u{00B7}') { a.to_string() } else { format!("{a}{}", sep.trim_end()) };
+            let worst = a.chars().count().max(b.chars().count());
+            if best.as_ref().map_or(true, |(w, _)| worst < *w) {
+                best = Some((worst, format!("{a}\n{b}")));
+            }
+        }
+    }
+    best.map(|(_, s)| s).unwrap_or_else(|| t.to_string())
 }

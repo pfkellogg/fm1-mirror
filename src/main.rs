@@ -431,6 +431,8 @@ struct App {
     keys_changed: bool,
     /// The Lookout: synths and keyboards plugged in later (found, flashed, played), and the AIK Piano meanwhile.
     lookout: lookout::Lookout,
+    /// The AIK Piano's sound output (opened on the main thread at the start; kept for good).
+    _piano: Option<cpal::Stream>,
     /// The key held on the keyboard on the screen, the "How to plug in an FM-1" page asked for, when the app
     /// started (an FM-1 linking later flashes), and whether there was a link last frame.
     vk_note: Option<u8>,
@@ -608,7 +610,8 @@ impl App {
             // (an older "all to channel 1" switch carries over)
             keys_channel: saved["keys_channel"].as_u64().map(|c| c.min(16) as u8).unwrap_or(if saved["keys_to_one"].as_bool().unwrap_or(true) { 1 } else { 0 }),
             keys_changed: false,
-            lookout: { lookout::start_piano(); lookout::Lookout::new() },
+            lookout: lookout::Lookout::new(),
+            _piano: lookout::start_piano(),
             vk_note: None,
             vk_parser: keys::Parser::default(),
             plug_help: false,
@@ -2503,7 +2506,7 @@ impl App {
         if r.drag_stopped() || grip.drag_stopped() || (moved && !r.dragged()) {
             self.store();
         }
-        let sound = mellotron::label().or_else(lookout::label).or_else(|| self.shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
+        let sound = lookout::header(mellotron::label().or_else(lookout::label).or_else(|| self.shared.lock().unwrap().sound.clone().map(|s| format!("FM-1 \u{00B7} {s}"))).map(|s| if double::is_on() { format!("{s} + Double") } else { s }));
         self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
         if ui.rect_contains_pointer(Rect::from_center_size(c, vec2(d, d))) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
@@ -2565,7 +2568,7 @@ fn float_ui(ctx: &egui::Context, float: &Mutex<Float>, played: &Mutex<keys::Play
         f.at = at;
         f.dirty = true;
     }
-    let sound = mellotron::label().or_else(lookout::label).or_else(|| shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
+    let sound = lookout::header(mellotron::label().or_else(lookout::label).or_else(|| shared.lock().unwrap().sound.clone().map(|s| format!("FM-1 \u{00B7} {s}"))).map(|s| if double::is_on() { format!("{s} + Double") } else { s }));
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
         let area = ui.max_rect();
         let (c, d) = (area.center(), f.size);
@@ -2634,6 +2637,12 @@ impl eframe::App for App {
         }
         self.had_link = self.link.is_some();
         lookout::FM1_HERE.store(self.link.is_some(), std::sync::atomic::Ordering::Relaxed);
+        // the spyglass's first line: the keyboard playing
+        *lookout::KEYBOARD.lock().unwrap() = match &self.keys {
+            Some(k) => k.name.split(" (").next().unwrap_or(&k.name).to_string(),
+            None if self.link.is_some() => "FM-1's own keys".to_string(),
+            None => "Keyboard on the screen".to_string(),
+        };
         // an FM-1 and no MIDI keyboard: Lights (the FM-1's keys, lit as they're played) comes on by itself
         let want_lights = self.link.is_some() && self.keys.is_none();
         if want_lights && !self.lights_on {

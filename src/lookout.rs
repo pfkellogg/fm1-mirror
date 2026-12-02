@@ -41,6 +41,20 @@ pub fn adaptive(notes: &[u8]) -> Vec<f64> {
     notes.iter().map(|n| JUST[((n % 12) as usize + 12 - r) % 12]).collect()
 }
 
+/// The keyboard playing (the spyglass's first line): its name, "FM-1's own keys", or "Keyboard on the screen"; set by the
+/// app every frame.
+pub fn keyboard_line() -> String {
+    KEYBOARD.lock().unwrap().clone()
+}
+pub static KEYBOARD: Mutex<String> = Mutex::new(String::new());
+
+/// The spyglass's header on two lines: the keyboard, then the synth ("♪ AIK Grand Piano · Adaptive").
+pub fn header(synth: Option<String>) -> Option<String> {
+    let synth = synth?;
+    let kb = keyboard_line();
+    Some(if kb.is_empty() { format!("\u{266a}  {synth}") } else { format!("{kb}\n\u{266a}  {synth}") })
+}
+
 /// For the spyglass: "AIK Piano · Rick's flavor" while the AIK Piano is what plays (no FM-1, no synth found, no Mellotron).
 pub fn label() -> Option<String> {
     if FM1_HERE.load(std::sync::atomic::Ordering::Relaxed) || !synths().lock().unwrap().is_empty() || crate::mellotron::is_on() {
@@ -254,50 +268,42 @@ fn piano() -> &'static Arc<Mutex<Piano>> {
 }
 
 /// Starts the AIK Piano (the samples load on a thread of their own; the output stream lives as long as the app).
-pub fn start_piano() {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.set(()).is_err() {
-        return;
-    }
+pub fn start_piano() -> Option<cpal::Stream> {
+    // The samples load on a thread of their own; the sound output is opened HERE, on the caller's (main) thread: macOS
+    // can deadlock when two threads open audio outputs at once (this one and the Mellotron's at the start, 1.3.43).
     std::thread::spawn(|| {
         let samples: Vec<(u8, Vec<f32>)> = PIANO_FILES.iter().filter_map(|(n, b)| decode(b).map(|s| (note_of(n), s))).collect();
         piano().lock().unwrap().samples = samples;
-        let Some(device) = crate::mellotron::output() else { return };
-        let Ok(config) = device.default_output_config() else { return };
-        let channels = config.channels() as usize;
-        piano().lock().unwrap().rate = config.sample_rate().0 as f64;
-        let p = piano().clone();
-        let mut mono = Vec::new();
-        let mut render = move |frames: usize| -> Vec<f32> {
-            mono.resize(frames, 0.0);
-            if let Ok(mut pi) = p.lock() {
-                pi.mix(&mut mono);
-            }
-            mono.clone()
-        };
-        let err = |e| eprintln!("piano: {e}");
-        let sc: cpal::StreamConfig = config.clone().into();
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => device.build_output_stream(&sc, move |d: &mut [f32], _: &_| {
-                let m = render(d.len() / channels);
-                for (f, s) in d.chunks_mut(channels).zip(m) { f.iter_mut().for_each(|x| *x = s); }
-            }, err, None),
-            cpal::SampleFormat::I16 => device.build_output_stream(&sc, move |d: &mut [i16], _: &_| {
-                let m = render(d.len() / channels);
-                for (f, s) in d.chunks_mut(channels).zip(m) { f.iter_mut().for_each(|x| *x = (s * 32767.0) as i16); }
-            }, err, None),
-            _ => return,
-        };
-        let Ok(stream) = stream else { return };
-        if stream.play().is_err() {
-            return;
-        }
-        // keep it alive for good (it's silent while nothing plays)
-        loop {
-            std::thread::sleep(Duration::from_secs(3600));
-            let _ = &stream;
-        }
     });
+    let device = crate::mellotron::output()?;
+    let config = device.default_output_config().ok()?;
+    let channels = config.channels() as usize;
+    piano().lock().unwrap().rate = config.sample_rate().0 as f64;
+    let p = piano().clone();
+    let mut mono = Vec::new();
+    let mut render = move |frames: usize| -> Vec<f32> {
+        mono.resize(frames, 0.0);
+        if let Ok(mut pi) = p.lock() {
+            pi.mix(&mut mono);
+        }
+        mono.clone()
+    };
+    let err = |e| eprintln!("piano: {e}");
+    let sc: cpal::StreamConfig = config.clone().into();
+    let stream = match config.sample_format() {
+        cpal::SampleFormat::F32 => device.build_output_stream(&sc, move |d: &mut [f32], _: &_| {
+            let m = render(d.len() / channels);
+            for (f, s) in d.chunks_mut(channels).zip(m) { f.iter_mut().for_each(|x| *x = s); }
+        }, err, None),
+        cpal::SampleFormat::I16 => device.build_output_stream(&sc, move |d: &mut [i16], _: &_| {
+            let m = render(d.len() / channels);
+            for (f, s) in d.chunks_mut(channels).zip(m) { f.iter_mut().for_each(|x| *x = (s * 32767.0) as i16); }
+        }, err, None),
+        _ => return None,
+    }
+    .ok()?;
+    stream.play().ok()?;
+    Some(stream)   // kept by the app for good (silent while nothing plays)
 }
 
 /// Notes for the AIK Piano.

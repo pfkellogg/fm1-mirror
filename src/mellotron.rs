@@ -823,7 +823,7 @@ pub fn label() -> Option<String> {
         else if n == "piano" { format!("{} \u{00B7} {}", pretty(n), crate::lookout::SHORT[crate::lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed) as usize % 4]) }
         else { pretty(n) }
     }).collect();
-    Some(format!("{} \u{203A} {}", en.player, names.join(" + ")))
+    Some(names.join(" + "))   // (who plays it is the spyglass's first line: lookout::keyboard_line)
 }
 
 /// For the spyglass: the Mellotron's real sound while it plays.
