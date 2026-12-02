@@ -31,6 +31,16 @@ pub const SHORT: [&str; 4] = ["Regular", "Stretched", "Rick's flavor", "Adaptive
 /// An FM-1 is linked (set every frame): the AIK Piano is quiet then.
 pub static FM1_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Adaptive, for any set of notes sounding (the AIK Grand Piano in the Sound menu too): each one's cents, pure from
+/// their chord's root.
+pub fn adaptive(notes: &[u8]) -> Vec<f64> {
+    let Some(&low) = notes.iter().min() else { return vec![] };
+    let mut pcs = [false; 12];
+    notes.iter().for_each(|n| pcs[(n % 12) as usize] = true);
+    let r = root_of(&pcs, (low % 12) as usize).unwrap_or((low % 12) as usize);
+    notes.iter().map(|n| JUST[((n % 12) as usize + 12 - r) % 12]).collect()
+}
+
 /// For the spyglass: "AIK Piano · Rick's flavor" while the AIK Piano is what plays (no FM-1, no synth found, no Mellotron).
 pub fn label() -> Option<String> {
     if FM1_HERE.load(std::sync::atomic::Ordering::Relaxed) || !synths().lock().unwrap().is_empty() || crate::mellotron::is_on() {

@@ -472,6 +472,10 @@ struct Voice {
     released: bool,
     /// its layer's share when several sounds play together (1 / sqrt(layers))
     gain: f32,
+    /// the AIK Grand Piano: tuned by the AIK Piano's flavor (cents now, and where it glides to)
+    tuned: bool,
+    cents: f64,
+    target: f64,
 }
 
 /// One source's running status (each source has its own: bytes of two sources mixed would make up notes).
@@ -487,6 +491,8 @@ struct Engine {
     sound: String,
     /// each strip sound's strips, as they finish loading
     layers: Vec<Set>,
+    /// each layer's sound ("piano" is the AIK Grand Piano, tuned by the AIK Piano's flavor)
+    layer_ids: Vec<String>,
     /// how many sounds play together (strip sounds and Rich): each layer's share is 1 / sqrt(this)
     count: usize,
     voices: Vec<Voice>,
@@ -560,12 +566,35 @@ impl Engine {
             v.released = true;                       // the same key again: its strip starts over
         }
         let gain = 1.0 / (self.count.max(1) as f32).sqrt();
-        let datas: Vec<Arc<Vec<i16>>> = self.layers.iter().filter_map(|s| s[key as usize].clone()).collect();
-        for data in datas {
+        let datas: Vec<(Arc<Vec<i16>>, bool)> = self.layers.iter().enumerate()
+            .filter_map(|(i, s)| s[key as usize].clone().map(|d| (d, self.layer_ids.get(i).is_some_and(|id| id == "piano")))).collect();
+        let c = crate::lookout::cents(key);
+        for (data, tuned) in datas {
             if self.voices.len() >= VOICES * self.layers.len().max(1) {
                 self.voices.remove(0);
             }
-            self.voices.push(Voice { key, data, pos: 0.0, env: 0.0, released: false, gain });
+            let c = if tuned { c } else { 0.0 };
+            self.voices.push(Voice { key, data, pos: 0.0, env: 0.0, released: false, gain, tuned, cents: c, target: c });
+        }
+        self.retune(true);
+    }
+
+    /// Adaptive (the AIK Piano's flavor 3): the AIK Grand Piano's notes sounding, tuned pure from their chord's root;
+    /// a new note starts there (`fresh`), held ones glide.
+    fn retune(&mut self, fresh: bool) {
+        if crate::lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed) != 3 {
+            return;
+        }
+        let keys: Vec<u8> = self.voices.iter().filter(|v| v.tuned && !v.released).map(|v| v.key).collect();
+        let cents = crate::lookout::adaptive(&keys);
+        let n = self.voices.len();
+        for (v, c) in self.voices.iter_mut().filter(|v| v.tuned && !v.released).zip(cents) {
+            v.target = c;
+        }
+        if fresh {
+            if let Some(v) = self.voices.get_mut(n.wrapping_sub(1)).filter(|v| v.tuned) {
+                v.cents = v.target;
+            }
         }
     }
 
@@ -577,6 +606,7 @@ impl Engine {
         for v in self.voices.iter_mut().filter(|v| v.key == key) {
             v.released = true;
         }
+        self.retune(false);
     }
 
     /// `out` mono at `rate`: the strips (44.1 kHz) stepped to it, a 4 ms start, 0.12 s fade when let go, headroom for
@@ -586,7 +616,15 @@ impl Engine {
         let step = RATE / rate as f64;
         let attack = 1.0 / (0.004 * rate);
         let fade = 0.001f32.powf(1.0 / (0.12 * rate));
+        let glide = 1.0 - (-(out.len() as f64) / (0.036 * rate as f64)).exp(); // about a tenth of a second
         self.voices.retain_mut(|v| {
+            if v.cents != v.target {
+                v.cents += (v.target - v.cents) * glide;
+                if (v.target - v.cents).abs() < 0.05 {
+                    v.cents = v.target;
+                }
+            }
+            let step = if v.tuned { step * 2f64.powf(v.cents / 1200.0) } else { step };
             let d = &v.data[..];
             let last = d.len().saturating_sub(1);
             let (mut pos, mut env) = (v.pos, v.env);
@@ -679,7 +717,7 @@ impl Mellotron {
         let device = output()?;
         let config = device.default_output_config().ok()?;
         let (rate, channels) = (config.sample_rate().0 as f32, config.channels() as usize);
-        let engine = Arc::new(Mutex::new(Engine { sound: sound.to_string(), layers: Vec::new(), count: sound.split(',').filter(|n| !n.is_empty()).count(), voices: Vec::new(), fm1: Parser::default(), keys: Parser::default(), player: "FM-1".to_string(), ring: Default::default(), rich: None }));
+        let engine = Arc::new(Mutex::new(Engine { sound: sound.to_string(), layers: Vec::new(), layer_ids: Vec::new(), count: sound.split(',').filter(|n| !n.is_empty()).count(), voices: Vec::new(), fm1: Parser::default(), keys: Parser::default(), player: "FM-1".to_string(), ring: Default::default(), rich: None }));
         let e = engine.clone();
         let names: Vec<String> = sound.split(',').filter(|n| !n.is_empty()).map(|n| n.to_string()).collect();
         std::thread::spawn(move || {
@@ -689,7 +727,9 @@ impl Mellotron {
                     e.lock().unwrap().rich = r;
                 } else {
                     let s = strips(&name);
-                    e.lock().unwrap().layers.push(s);
+                    let mut en = e.lock().unwrap();
+                    en.layers.push(s);
+                    en.layer_ids.push(name);
                 }
             }
         });
@@ -779,7 +819,9 @@ pub fn label() -> Option<String> {
     let e = current().lock().unwrap().clone()?;
     let en = e.lock().unwrap();
     let names: Vec<String> = en.sound.split(',').filter(|n| !n.is_empty()).map(|n| {
-        if n == crate::rich::ID { format!("Rich {}", crate::rich::GM[crate::rich::program() as usize]) } else { pretty(n) }
+        if n == crate::rich::ID { format!("Rich {}", crate::rich::GM[crate::rich::program() as usize]) }
+        else if n == "piano" { format!("{} \u{00B7} {}", pretty(n), crate::lookout::SHORT[crate::lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed) as usize % 4]) }
+        else { pretty(n) }
     }).collect();
     Some(format!("{} \u{203A} {}", en.player, names.join(" + ")))
 }
