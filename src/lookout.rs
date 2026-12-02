@@ -15,13 +15,15 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use midir::{MidiOutput, MidiOutputConnection};
 
 const VOICES: usize = 32;
+const SRC_RATE: f64 = 32000.0;
 
-/// How the AIK Piano is tuned (for Rick Doss, who tunes by ear): 0 Equal (today's), 1 Stretched (as a piano tuner
-/// leaves a real piano: the highs a little sharp, the lows a little flat, the Railsback curve, about -35 cents at A0
-/// and +23 at C8), 2 Quarter-comma meantone on C (pure major thirds, fifths a quarter of a syntonic comma narrow:
-/// sweet in C, G, D, F, B-flat; the wolf between G-sharp and E-flat). A4 at 440 in all three.
+/// The AIK Piano's flavors: 0 Regular (equal temperament, today's tuning), 1 Stretched (as a piano tuner leaves a real
+/// piano: the highs a little sharp, the lows a little flat, the Railsback curve, about -35 cents at A0 and +23 at C8),
+/// 2 Rick's flavor (quarter-comma meantone on C, for Rick Doss, whose favorite it is: fifths a quarter of a syntonic
+/// comma narrow so the major thirds are pure; sweet in C, G, D, F, B-flat; the wolf between G-sharp and E-flat).
+/// A4 at 440 in all three.
 pub static TUNING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-pub const TUNINGS: [&str; 3] = ["Equal", "Stretched (like a piano tuner)", "Quarter-comma meantone (C)"];
+pub const TUNINGS: [&str; 3] = ["Regular", "Stretched (like a piano tuner)", "Rick's flavor (quarter-comma meantone)"];
 
 /// The cents a note is moved from equal temperament.
 pub fn cents(note: u8) -> f64 {
@@ -38,7 +40,6 @@ pub fn cents(note: u8) -> f64 {
         _ => 0.0,
     }
 }
-const SRC_RATE: f64 = 32000.0;
 
 static PIANO_FILES: [(&str, &[u8]); 30] = [
     ("A0", include_bytes!("../assets/piano/A0.flac")), ("C1", include_bytes!("../assets/piano/C1.flac")),
