@@ -621,7 +621,7 @@ impl App {
                 saved["knobs"].as_bool().unwrap_or(false)
             },
             lights_on: saved["lights"].as_bool().unwrap_or(false),
-            lights_auto: { lookout::TUNING.store(saved["flavor"].as_u64().unwrap_or(0).min(2) as u8, std::sync::atomic::Ordering::Relaxed); false },
+            lights_auto: { lookout::TUNING.store(saved["flavor"].as_u64().unwrap_or(0).min(3) as u8, std::sync::atomic::Ordering::Relaxed); false },
             knobs: knobs::Knobs::default(),
             #[cfg(feature = "debugger")]
             dbg: debugui::DebugUi::default(),
@@ -2893,7 +2893,7 @@ impl App {
         let t = lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed) as usize;
         let tb = Rect::from_center_size(egui::pos2(area.center().x, top + 165.0), vec2(520.0, 44.0));
         if ui.put(tb, egui::Button::new(egui::RichText::new(format!("AIK Piano: {}  ›", lookout::TUNINGS[t])).size(20.0)))
-            .on_hover_text("Regular: today's tuning (equal temperament). Stretched: like a piano tuner leaves a real piano. Rick's flavor: quarter-comma meantone, pure major thirds, sweet in C and nearby keys")
+            .on_hover_text("Regular: today's tuning (equal temperament). Stretched: like a piano tuner leaves a real piano. Rick's flavor: quarter-comma meantone, pure major thirds, sweet in C and nearby keys. Adaptive: follows what you play, every chord pure, in every key")
             .clicked()
         {
             lookout::TUNING.store(((t + 1) % lookout::TUNINGS.len()) as u8, std::sync::atomic::Ordering::Relaxed);

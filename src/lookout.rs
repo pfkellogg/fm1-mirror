@@ -20,10 +20,34 @@ const SRC_RATE: f64 = 32000.0;
 /// The AIK Piano's flavors: 0 Regular (equal temperament, today's tuning), 1 Stretched (as a piano tuner leaves a real
 /// piano: the highs a little sharp, the lows a little flat, the Railsback curve, about -35 cents at A0 and +23 at C8),
 /// 2 Rick's flavor (quarter-comma meantone on C, for Rick Doss, whose favorite it is: fifths a quarter of a syntonic
-/// comma narrow so the major thirds are pure; sweet in C, G, D, F, B-flat; the wolf between G-sharp and E-flat).
-/// A4 at 440 in all three.
+/// comma narrow so the major thirds are pure; sweet in C, G, D, F, B-flat; the wolf between G-sharp and E-flat),
+/// 3 Adaptive (it follows what you play, like Rick's Roland: the notes held are found as a chord and tuned pure from its
+/// root, thirds and fifths pure in every key, no wolf; the root stays where equal temperament has it, so the piano never
+/// drifts; a held note glides the few cents to its new place when the chord changes). A4 at 440.
 pub static TUNING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-pub const TUNINGS: [&str; 3] = ["Regular", "Stretched (like a piano tuner)", "Rick's flavor (quarter-comma meantone)"];
+pub const TUNINGS: [&str; 4] = ["Regular", "Stretched (like a piano tuner)", "Rick's flavor (quarter-comma meantone)", "Adaptive (pure in every key)"];
+
+/// Adaptive: cents from equal temperament of a pure interval n half steps above the root (16/15, 9/8, 6/5, 5/4, 4/3,
+/// 45/32, 3/2, 8/5, 5/3, 16/9, 15/8).
+const JUST: [f64; 12] = [0.0, 11.73, 3.91, 15.64, -13.69, -1.96, -9.78, 1.96, 13.69, -15.64, -3.91, -11.73];
+/// How much a note n half steps above a would-be root says "that's the root" (fifth, third, seventh…).
+const ROOTNESS: [f64; 12] = [0.0, -1.0, 0.5, 2.0, 3.0, 0.0, 0.0, 3.0, 0.5, 1.0, 1.0, 1.0];
+
+/// The root (0..11) of the pitch classes held: the one the others fit best, the lowest note's on a tie.
+fn root_of(pcs: &[bool; 12], lowest: usize) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for k in 0..12 {
+        let r = (lowest + k) % 12; // from the lowest note up: it wins ties
+        if !pcs[r] {
+            continue;
+        }
+        let sc: f64 = (0..12).filter(|&p| pcs[p] && p != r).map(|p| ROOTNESS[(p + 12 - r) % 12]).sum();
+        if best.map_or(true, |(_, b)| sc > b) {
+            best = Some((r, sc));
+        }
+    }
+    best.map(|(r, _)| r)
+}
 
 /// The cents a note is moved from equal temperament.
 pub fn cents(note: u8) -> f64 {
@@ -75,7 +99,9 @@ struct Voice {
     note: u8,
     root: usize,
     pos: f64,
-    step: f64,
+    base_step: f64, // equal temperament
+    cents: f64,     // the tuning now, and where it glides to
+    target: f64,
     gain: f32,
     env: f32,
     held: bool,
@@ -123,12 +149,14 @@ impl Piano {
                         v.released = true;
                     }
                 }
+                self.retune();
             }
             0xb0 if a == 64 => {
                 self.sustain = b >= 64;
                 if !self.sustain {
                     self.voices.iter_mut().filter(|v| !v.held).for_each(|v| v.released = true);
                 }
+                self.retune();
             }
             0xb0 if a == 123 || a == 120 => self.voices.iter_mut().for_each(|v| v.released = true),
             _ => {}
@@ -142,17 +170,44 @@ impl Piano {
         if self.voices.len() >= VOICES {
             self.voices.remove(0); // the oldest goes
         }
-        let step = 2f64.powf((note as f64 - rn as f64 + cents(note) / 100.0) / 12.0) * SRC_RATE / self.rate;
+        let base_step = 2f64.powf((note as f64 - rn as f64) / 12.0) * SRC_RATE / self.rate;
         let gain = (vel as f32 / 127.0).powf(1.6) * 0.55;
-        self.voices.push(Voice { note, root, pos: 0.0, step, gain, env: 1.0, held: true, released: false });
+        let c = cents(note);
+        self.voices.push(Voice { note, root, pos: 0.0, base_step, cents: c, target: c, gain, env: 1.0, held: true, released: false });
+        self.retune();
+        if let Some(v) = self.voices.last_mut() {
+            v.cents = v.target; // a new note starts in tune; held ones glide
+        }
+    }
+
+    /// Adaptive: the notes sounding (held or on the pedal) tuned pure from their chord's root.
+    fn retune(&mut self) {
+        if TUNING.load(std::sync::atomic::Ordering::Relaxed) != 3 {
+            return;
+        }
+        let mut pcs = [false; 12];
+        let Some(low) = self.voices.iter().filter(|v| !v.released).map(|v| v.note).min() else { return };
+        self.voices.iter().filter(|v| !v.released).for_each(|v| pcs[(v.note % 12) as usize] = true);
+        let Some(r) = root_of(&pcs, (low % 12) as usize) else { return };
+        for v in self.voices.iter_mut().filter(|v| !v.released) {
+            v.target = JUST[((v.note % 12) as usize + 12 - r) % 12];
+        }
     }
 
     fn mix(&mut self, out: &mut [f32]) {
         out.iter_mut().for_each(|x| *x = 0.0);
         let fade = 0.001f32.powf(1.0 / (0.35 * self.rate as f32)); // a let-go key: gone in about a third of a second
         let samples = &self.samples;
+        let glide = 1.0 - (-(out.len() as f64) / (0.036 * self.rate)).exp(); // about a tenth of a second
         self.voices.retain_mut(|v| {
             let data = &samples[v.root].1;
+            if v.cents != v.target {
+                v.cents += (v.target - v.cents) * glide;
+                if (v.target - v.cents).abs() < 0.05 {
+                    v.cents = v.target;
+                }
+            }
+            let step = v.base_step * 2f64.powf(v.cents / 1200.0);
             for x in out.iter_mut() {
                 let p = v.pos as usize;
                 if p + 1 >= data.len() || v.env < 0.0005 {
@@ -160,7 +215,7 @@ impl Piano {
                 }
                 let f = (v.pos - p as f64) as f32;
                 *x += (data[p] * (1.0 - f) + data[p + 1] * f) * v.gain * v.env;
-                v.pos += v.step;
+                v.pos += step;
                 if v.released {
                     v.env *= fade;
                 }
@@ -372,5 +427,28 @@ impl Lookout {
         }
         self.outs = outs;
         self.ins = ins;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(notes: &[u8]) -> usize {
+        let mut pcs = [false; 12];
+        notes.iter().for_each(|n| pcs[(n % 12) as usize] = true);
+        root_of(&pcs, (*notes.iter().min().unwrap() % 12) as usize).unwrap()
+    }
+
+    #[test]
+    fn adaptive_finds_the_root() {
+        assert_eq!(root(&[60, 64, 67]), 0); // C major
+        assert_eq!(root(&[64, 67, 72]), 0); // C major, first inversion
+        assert_eq!(root(&[57, 60, 64]), 9); // A minor
+        assert_eq!(root(&[55, 59, 62, 65]), 7); // G7
+        assert_eq!(root(&[54, 58, 61]), 6); // F# major
+        assert_eq!(root(&[56, 63]), 8); // G#-Eb: a fifth on G#
+        // C major: the third 13.7 cents low, the fifth 2 high, the root where it was
+        assert!((JUST[4] + 13.69).abs() < 0.01 && (JUST[7] - 1.96).abs() < 0.01 && JUST[0] == 0.0);
     }
 }
