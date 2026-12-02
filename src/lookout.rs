@@ -285,6 +285,8 @@ pub struct Lookout {
     ins: HashSet<String>,
     looked: Option<Instant>,
     pub flash: Option<Flash>,
+    /// Flashes waiting their turn (two things plugged in at once: each gets its full time).
+    queue: std::collections::VecDeque<Flash>,
 }
 
 impl Lookout {
@@ -292,17 +294,25 @@ impl Lookout {
     pub fn new() -> Lookout {
         let outs = MidiOutput::new(crate::APP_NAME).map(|o| o.ports().iter().filter_map(|p| o.port_name(p).ok()).collect()).unwrap_or_default();
         let ins = crate::keys::sources().into_iter().collect();
-        Lookout { outs, ins, looked: Some(Instant::now()), flash: None }
+        Lookout { outs, ins, looked: Some(Instant::now()), flash: None, queue: Default::default() }
     }
 
     pub fn show(&mut self, title: &str, name: &str, note: &str) {
-        self.flash = Some(Flash { title: title.into(), name: name.into(), note: note.into(), at: Instant::now() });
+        let f = Flash { title: title.into(), name: name.into(), note: note.into(), at: Instant::now() };
+        if self.flash.is_some() {
+            self.queue.push_back(f);
+        } else {
+            self.flash = Some(f);
+        }
     }
 
     /// The flash while it's up (4 s).
     pub fn current(&mut self) -> Option<Flash> {
         if self.flash.as_ref().is_some_and(|f| f.at.elapsed() > Duration::from_secs(4)) {
-            self.flash = None;
+            self.flash = self.queue.pop_front().map(|mut f| {
+                f.at = Instant::now();
+                f
+            });
         }
         self.flash.clone()
     }
