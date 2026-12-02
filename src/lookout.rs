@@ -15,6 +15,29 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use midir::{MidiOutput, MidiOutputConnection};
 
 const VOICES: usize = 32;
+
+/// How the AIK Piano is tuned (for Rick Doss, who tunes by ear): 0 Equal (today's), 1 Stretched (as a piano tuner
+/// leaves a real piano: the highs a little sharp, the lows a little flat, the Railsback curve, about -35 cents at A0
+/// and +23 at C8), 2 Quarter-comma meantone on C (pure major thirds, fifths a quarter of a syntonic comma narrow:
+/// sweet in C, G, D, F, B-flat; the wolf between G-sharp and E-flat). A4 at 440 in all three.
+pub static TUNING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub const TUNINGS: [&str; 3] = ["Equal", "Stretched (like a piano tuner)", "Quarter-comma meantone (C)"];
+
+/// The cents a note is moved from equal temperament.
+pub fn cents(note: u8) -> f64 {
+    match TUNING.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => {
+            let d = (note as f64 - 69.0) / 12.0; // octaves from A4
+            2.2 * d * d.abs()
+        }
+        2 => {
+            // fifths from C: C G D A E B F# C# G#, and F Bb Eb the other way; each fifth 3.42 cents narrow
+            const FIFTHS: [i32; 12] = [0, 7, 2, -3, 4, -1, 6, 1, 8, 3, -2, 5];
+            -3.4215 * FIFTHS[(note % 12) as usize] as f64 + 3.4215 * 3.0 // A (3 fifths up) back to 440
+        }
+        _ => 0.0,
+    }
+}
 const SRC_RATE: f64 = 32000.0;
 
 static PIANO_FILES: [(&str, &[u8]); 30] = [
@@ -118,7 +141,7 @@ impl Piano {
         if self.voices.len() >= VOICES {
             self.voices.remove(0); // the oldest goes
         }
-        let step = 2f64.powf((note as f64 - rn as f64) / 12.0) * SRC_RATE / self.rate;
+        let step = 2f64.powf((note as f64 - rn as f64 + cents(note) / 100.0) / 12.0) * SRC_RATE / self.rate;
         let gain = (vel as f32 / 127.0).powf(1.6) * 0.55;
         self.voices.push(Voice { note, root, pos: 0.0, step, gain, env: 1.0, held: true, released: false });
     }

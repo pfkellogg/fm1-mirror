@@ -621,7 +621,7 @@ impl App {
                 saved["knobs"].as_bool().unwrap_or(false)
             },
             lights_on: saved["lights"].as_bool().unwrap_or(false),
-            lights_auto: false,
+            lights_auto: { lookout::TUNING.store(saved["tuning"].as_u64().unwrap_or(0).min(2) as u8, std::sync::atomic::Ordering::Relaxed); false },
             knobs: knobs::Knobs::default(),
             #[cfg(feature = "debugger")]
             dbg: debugui::DebugUi::default(),
@@ -709,7 +709,7 @@ impl App {
     fn store(&self) {
         let Some(path) = settings_path() else { return };
         let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on && !self.lights_auto, "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
+        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on && !self.lights_auto, "tuning": lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed), "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
         #[cfg(feature = "debugger")]
         {
             s["debugger_dark"] = json!(debugui::is_dark());
@@ -2875,11 +2875,21 @@ impl App {
         if ui.put(b, egui::Button::new(egui::RichText::new("How to plug in an FM-1  ›").size(20.0))).clicked() {
             self.plug_help = true;
         }
+        // the AIK Piano's tuning: Equal, Stretched, Quarter-comma meantone (click to change)
+        let t = lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed) as usize;
+        let tb = Rect::from_center_size(egui::pos2(area.center().x, top + 165.0), vec2(520.0, 44.0));
+        if ui.put(tb, egui::Button::new(egui::RichText::new(format!("Tuning: {}  ›", lookout::TUNINGS[t])).size(20.0)))
+            .on_hover_text("Equal: today's tuning. Stretched: like a piano tuner leaves a real piano. Quarter-comma meantone: pure major thirds, sweet in C and nearby keys")
+            .clicked()
+        {
+            lookout::TUNING.store(((t + 1) % lookout::TUNINGS.len()) as u8, std::sync::atomic::Ordering::Relaxed);
+            self.store();
+        }
         if keyboard {
             let kb = Rect::from_min_max(egui::pos2(area.left() + 20.0, area.bottom() - (area.height() * 0.32).max(140.0)), egui::pos2(area.right() - 20.0, area.bottom() - 16.0));
             self.screen_keyboard(ui, kb);
         } else if let Some(k) = &self.keys {
-            p.text(egui::pos2(area.center().x, top + 170.0), Align2::CENTER_CENTER, format!("Keyboard: {}", k.name.split(" (").next().unwrap_or(&k.name)),
+            p.text(egui::pos2(area.center().x, top + 215.0), Align2::CENTER_CENTER, format!("Keyboard: {}", k.name.split(" (").next().unwrap_or(&k.name)),
                 FontId::proportional(20.0), Color32::from_gray(150));
         }
     }
