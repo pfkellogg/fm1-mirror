@@ -26,6 +26,18 @@ const SRC_RATE: f64 = 32000.0;
 /// drifts; a held note glides the few cents to its new place when the chord changes). A4 at 440.
 pub static TUNING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub const TUNINGS: [&str; 4] = ["Regular", "Stretched (like a piano tuner)", "Rick's flavor (quarter-comma meantone)", "Adaptive (pure in every key)"];
+/// The flavors' short names, for the spyglass ("AIK Piano · Rick's flavor").
+pub const SHORT: [&str; 4] = ["Regular", "Stretched", "Rick's flavor", "Adaptive"];
+/// An FM-1 is linked (set every frame): the AIK Piano is quiet then.
+pub static FM1_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the spyglass: "AIK Piano · Rick's flavor" while the AIK Piano is what plays (no FM-1, no synth found, no Mellotron).
+pub fn label() -> Option<String> {
+    if FM1_HERE.load(std::sync::atomic::Ordering::Relaxed) || !synths().lock().unwrap().is_empty() || crate::mellotron::is_on() {
+        return None;
+    }
+    Some(format!("AIK Piano \u{00B7} {}", SHORT[TUNING.load(std::sync::atomic::Ordering::Relaxed) as usize % SHORT.len()]))
+}
 
 /// Adaptive: cents from equal temperament of a pure interval n half steps above the root (16/15, 9/8, 6/5, 5/4, 4/3,
 /// 45/32, 3/2, 8/5, 5/3, 16/9, 15/8).

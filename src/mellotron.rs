@@ -360,7 +360,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
 /// A sound's name as people read it: "shakuhachi" -> "Shakuhachi", "altosax" -> "Alto Sax".
 pub fn pretty(id: &str) -> String {
     match id {
-        "piano" => return "Grand Piano".into(),
+        "piano" => return "AIK Grand Piano".into(),
         "altosax" => return "Alto Sax".into(),
         "frenchhorn" => return "French Horn".into(),
         "tibetanbells" => return "Tibetan Bells".into(),

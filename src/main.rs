@@ -2503,7 +2503,7 @@ impl App {
         if r.drag_stopped() || grip.drag_stopped() || (moved && !r.dragged()) {
             self.store();
         }
-        let sound = mellotron::label().or_else(|| self.shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
+        let sound = mellotron::label().or_else(lookout::label).or_else(|| self.shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
         self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
         if ui.rect_contains_pointer(Rect::from_center_size(c, vec2(d, d))) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
@@ -2565,7 +2565,7 @@ fn float_ui(ctx: &egui::Context, float: &Mutex<Float>, played: &Mutex<keys::Play
         f.at = at;
         f.dirty = true;
     }
-    let sound = mellotron::label().or_else(|| shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
+    let sound = mellotron::label().or_else(lookout::label).or_else(|| shared.lock().unwrap().sound.clone()).map(|s| if double::is_on() { format!("{s} + Double") } else { s });
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
         let area = ui.max_rect();
         let (c, d) = (area.center(), f.size);
@@ -2633,6 +2633,7 @@ impl eframe::App for App {
             self.plug_help = false;
         }
         self.had_link = self.link.is_some();
+        lookout::FM1_HERE.store(self.link.is_some(), std::sync::atomic::Ordering::Relaxed);
         // an FM-1 and no MIDI keyboard: Lights (the FM-1's keys, lit as they're played) comes on by itself
         let want_lights = self.link.is_some() && self.keys.is_none();
         if want_lights && !self.lights_on {
