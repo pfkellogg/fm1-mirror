@@ -19,6 +19,7 @@ mod glass;
 mod glyphs;
 mod install;
 mod keys;
+mod lookout;
 mod knobs;
 mod listen;
 mod mellotron;
@@ -428,6 +429,15 @@ struct App {
     /// The channel Keys sends on: 1 to 16, or 0 for as they come.
     keys_channel: u8,
     keys_changed: bool,
+    /// The Lookout: synths and keyboards plugged in later (found, flashed, played), and the AIK Piano meanwhile.
+    lookout: lookout::Lookout,
+    /// The key held on the keyboard on the screen, the "How to plug in an FM-1" page asked for, when the app
+    /// started (an FM-1 linking later flashes), and whether there was a link last frame.
+    vk_note: Option<u8>,
+    vk_parser: keys::Parser,
+    plug_help: bool,
+    started: Instant,
+    had_link: bool,
     glass: glass::Glass,
     glass_on: bool,
     /// Where the spyglass is: its centre as a fraction of the screen area, and its diameter in points.
@@ -596,6 +606,12 @@ impl App {
             // (an older "all to channel 1" switch carries over)
             keys_channel: saved["keys_channel"].as_u64().map(|c| c.min(16) as u8).unwrap_or(if saved["keys_to_one"].as_bool().unwrap_or(true) { 1 } else { 0 }),
             keys_changed: false,
+            lookout: { lookout::start_piano(); lookout::Lookout::new() },
+            vk_note: None,
+            vk_parser: keys::Parser::default(),
+            plug_help: false,
+            started: Instant::now(),
+            had_link: false,
             glass: glass::Glass::default(),
             glass_on: saved["spyglass"].as_bool().unwrap_or(true),
             knobs_on: {
@@ -1621,7 +1637,8 @@ impl App {
             let s = self.shared.lock().unwrap();
             (s.last, s.identity.clone(), s.firmware.clone())
         };
-        let Some(link) = &self.link else { return Some(Need::Plug) };
+        // No FM-1: nobody waits (the Lookout): the AIK Piano plays; the page on plugging one in only when asked for.
+        let Some(link) = &self.link else { return if self.plug_help { Some(Need::Plug) } else { None } };
         // The FM-1 only sends what changes, so a still screen is quiet: once it has come, keep it.
         if last.is_some_and(|t| t >= link.opened) {
             return None;
@@ -1701,6 +1718,9 @@ impl App {
             }
             match need {
                 Need::Plug => {
+                    if ui.button(egui::RichText::new("‹ Back to the AIK Piano").size(22.0)).clicked() {
+                        self.plug_help = false;
+                    }
                     ui.horizontal_wrapped(|ui| {
                         heading(ui, "No FM-1 yet");
                         ui.add_space(24.0);
@@ -2588,6 +2608,13 @@ impl eframe::App for App {
             self.main_at = Some(r.min);
         }
         self.sounds_window(ctx);
+        // The Lookout: new synths and keyboards; the FM-1 coming after the start flashes too
+        self.lookout.look();
+        if self.link.is_some() && !self.had_link && self.started.elapsed() > Duration::from_secs(4) {
+            self.lookout.show("New hardware synth found", "FM-1", "Its screen shows here, and your keyboard plays it");
+            self.plug_help = false;
+        }
+        self.had_link = self.link.is_some();
         #[cfg(feature = "debugger")]
         self.debug_window(ctx);
         self.keep_linked(ctx);
@@ -2756,6 +2783,8 @@ impl eframe::App for App {
             } else if showing_help {
                 let need = need.unwrap_or(Need::Connecting);
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(area.shrink2(vec2(40.0, 10.0))), |ui| self.need_panel(ui, need));
+            } else if self.link.is_none() && self.install.is_none() && !spyglass_alone {
+                self.lookout_screen(ui, area);
             } else if spyglass_alone {
                 p.text(area.center_bottom() - vec2(0.0, 24.0), Align2::CENTER_CENTER, "No FM-1 yet: its screen shows here when it's plugged in",
                     FontId::proportional(18.0), Color32::GRAY);
@@ -2797,6 +2826,118 @@ impl eframe::App for App {
                 p.text(area.center(), Align2::CENTER_CENTER, "…", FontId::proportional(40.0), Color32::WHITE);
             }
         });
+        // The Lookout's flash: something new was plugged in (4 s, over everything)
+        if let Some(f) = self.lookout.current() {
+            let r = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("lookout flash")).order(egui::Order::Foreground).fixed_pos(r.min).show(ctx, |ui| {
+                let p = ui.painter();
+                p.rect_filled(r, 0.0, Color32::from_black_alpha(235));
+                let c = r.center();
+                p.text(c - vec2(0.0, 70.0), Align2::CENTER_CENTER, &f.title, FontId::proportional(56.0), Color32::from_rgb(255, 210, 31));
+                p.text(c + vec2(0.0, 10.0), Align2::CENTER_CENTER, &f.name, FontId::proportional(44.0), Color32::WHITE);
+                p.text(c + vec2(0.0, 75.0), Align2::CENTER_CENTER, &f.note, FontId::proportional(26.0), Color32::from_gray(180));
+                ui.allocate_rect(r, egui::Sense::click());
+            });
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+}
+
+impl App {
+    /// No FM-1 (the Lookout): what's playing, the way to plug one in, and, with no MIDI keyboard, one on the screen.
+    fn lookout_screen(&mut self, ui: &mut egui::Ui, area: Rect) {
+        let keyboard = self.keys.is_none();
+        let top = if keyboard { area.top() + area.height() * 0.22 } else { area.center().y - 40.0 };
+        let p = ui.painter().clone();
+        let synths = lookout::synth_names();
+        let (head, sub) = if synths.is_empty() {
+            ("Playing the built-in AIK Piano".to_string(), "Plug in an FM-1 or any USB synth: it's found at once".to_string())
+        } else {
+            (format!("Playing {}", synths.iter().map(|n| n.split(" (").next().unwrap_or(n)).collect::<Vec<_>>().join(" + ")), "Plug in an FM-1: it's found at once".to_string())
+        };
+        p.text(egui::pos2(area.center().x, top), Align2::CENTER_CENTER, head, FontId::proportional(40.0), Color32::from_rgb(255, 210, 31));
+        p.text(egui::pos2(area.center().x, top + 50.0), Align2::CENTER_CENTER, sub, FontId::proportional(24.0), Color32::from_gray(180));
+        let b = Rect::from_center_size(egui::pos2(area.center().x, top + 110.0), vec2(320.0, 48.0));
+        if ui.put(b, egui::Button::new(egui::RichText::new("How to plug in an FM-1  ›").size(20.0))).clicked() {
+            self.plug_help = true;
+        }
+        if keyboard {
+            let kb = Rect::from_min_max(egui::pos2(area.left() + 20.0, area.bottom() - (area.height() * 0.32).max(140.0)), egui::pos2(area.right() - 20.0, area.bottom() - 16.0));
+            self.screen_keyboard(ui, kb);
+        } else if let Some(k) = &self.keys {
+            p.text(egui::pos2(area.center().x, top + 170.0), Align2::CENTER_CENTER, format!("Keyboard: {}", k.name.split(" (").next().unwrap_or(&k.name)),
+                FontId::proportional(20.0), Color32::from_gray(150));
+        }
+    }
+
+    /// Two octaves (C3 to C5) to click or touch, black keys too: they play what a keyboard would.
+    fn screen_keyboard(&mut self, ui: &mut egui::Ui, r: Rect) {
+        const WHITE: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
+        const BLACK_AFTER: [bool; 7] = [true, true, false, true, true, true, false];
+        let base = 48u8;
+        let n_white = 15usize;
+        let w = r.width() / n_white as f32;
+        let white_note = |i: usize| base + 12 * (i / 7) as u8 + WHITE[i % 7];
+        let resp = ui.allocate_rect(r, egui::Sense::click_and_drag());
+        let note_at = |pt: Pos2| -> Option<u8> {
+            if !r.contains(pt) {
+                return None;
+            }
+            let x = pt.x - r.left();
+            let i = ((x / w) as usize).min(n_white - 1);
+            if pt.y < r.top() + r.height() * 0.6 {
+                let inside = x - i as f32 * w;
+                if inside > w * 0.7 && i < n_white - 1 && BLACK_AFTER[i % 7] {
+                    return Some(white_note(i) + 1);
+                }
+                if inside < w * 0.3 && i > 0 && BLACK_AFTER[(i - 1) % 7] {
+                    return Some(white_note(i - 1) + 1);
+                }
+            }
+            Some(white_note(i))
+        };
+        let want = if resp.is_pointer_button_down_on() { resp.interact_pointer_pos().and_then(note_at) } else { None };
+        if want != self.vk_note {
+            if let Some(n) = self.vk_note {
+                self.screen_note(&[0x80, n, 0]);
+            }
+            if let Some(n) = want {
+                self.screen_note(&[0x90, n, 96]);
+            }
+            self.vk_note = want;
+        }
+        let p = ui.painter();
+        let gold = Color32::from_rgb(255, 210, 31);
+        for i in 0..n_white {
+            let n = white_note(i);
+            let k = Rect::from_min_max(egui::pos2(r.left() + i as f32 * w + 2.0, r.top()), egui::pos2(r.left() + (i + 1) as f32 * w - 2.0, r.bottom()));
+            p.rect_filled(k, 6.0, if self.vk_note == Some(n) { gold } else { Color32::from_gray(242) });
+            if n % 12 == 0 {
+                p.text(egui::pos2(k.center().x, k.bottom() - 18.0), Align2::CENTER_CENTER, format!("C{}", n / 12 - 1), FontId::proportional(18.0), Color32::from_gray(96));
+            }
+        }
+        for i in 0..n_white - 1 {
+            if !BLACK_AFTER[i % 7] {
+                continue;
+            }
+            let n = white_note(i) + 1;
+            let cx = r.left() + (i + 1) as f32 * w;
+            let k = Rect::from_min_max(egui::pos2(cx - w * 0.3, r.top()), egui::pos2(cx + w * 0.3, r.top() + r.height() * 0.6));
+            p.rect_filled(k, 5.0, if self.vk_note == Some(n) { gold } else { Color32::from_gray(26) });
+        }
+    }
+
+    /// A note from the keyboard on the screen: to the FM-1 (if linked), the synths found, or the AIK Piano; the
+    /// spyglass sees it; the Mellotron plays it while it's on.
+    fn screen_note(&mut self, m: &[u8]) {
+        let fm1 = self.link.as_ref().map(|l| l.out.clone());
+        if let Some(o) = &fm1 {
+            let _ = o.lock().unwrap().send(m);
+        }
+        lookout::others(m, fm1.is_some());
+        crate::mellotron::feed_keys("Screen", m);
+        self.vk_parser.feed(m, &mut self.played.lock().unwrap());
     }
 }
 

@@ -202,11 +202,14 @@ impl Keys {
                     // piano say, played under the Mellotron); everything else (knobs, pedal) still goes to the FM-1.
                     // the notes go to the FM-1 too unless it's turned down ("only the Mellotron": its FM-1 light is dark)
                     let to_fm1 = if crate::mellotron::is_on() && crate::FM1_DOWN.load(std::sync::atomic::Ordering::Relaxed) { without_notes(&pass) } else { pass.clone() };
+                    let fm1 = out.lock().unwrap().clone();
                     if !to_fm1.is_empty() {
-                        if let Some(o) = out.lock().unwrap().clone() {
+                        if let Some(o) = &fm1 {
                             let _ = o.lock().unwrap().send(&to_fm1);
                         }
                     }
+                    // The Lookout: the synths found play it too; with none of them and no FM-1, the AIK Piano
+                    crate::lookout::others(&pass, fm1.is_some());
                     parser.feed(&pass, &mut played.lock().unwrap());
                     crate::mellotron::feed_keys(&keyboard, &pass); // and the Mellotron, when it's on
                     ctx.request_repaint(); // the spyglass

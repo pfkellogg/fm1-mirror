@@ -1,0 +1,342 @@
+//! The Lookout: nobody waits. With no FM-1 (and no other hardware synth) the built-in AIK Piano plays what the
+//! keyboard plays, at once; with no MIDI keyboard there's one on the screen. Meanwhile the app keeps a lookout:
+//! a hardware synth or a keyboard plugged in later is found at once, a big flash says so, and a synth is added to
+//! what the keyboard plays. As in FM-1 Big Screen + Spyglass for Android 1.6.22 (Inputs.java, Synth.java).
+//!
+//! The AIK Piano: the Salamander Grand Piano (Alexander Holm, CC BY 3.0), 30 notes three semitones apart from A0 to
+//! C8 (assets/piano, 5 s each, mono FLAC): each note played is the nearest one, pitched up or down, as loud as it was
+//! hit; the sustain pedal holds, a key let go fades out. Up to 32 at once. Built into the program.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, StreamTrait};
+use midir::{MidiOutput, MidiOutputConnection};
+
+const VOICES: usize = 32;
+const SRC_RATE: f64 = 32000.0;
+
+static PIANO_FILES: [(&str, &[u8]); 30] = [
+    ("A0", include_bytes!("../assets/piano/A0.flac")), ("C1", include_bytes!("../assets/piano/C1.flac")),
+    ("Ds1", include_bytes!("../assets/piano/Ds1.flac")), ("Fs1", include_bytes!("../assets/piano/Fs1.flac")),
+    ("A1", include_bytes!("../assets/piano/A1.flac")), ("C2", include_bytes!("../assets/piano/C2.flac")),
+    ("Ds2", include_bytes!("../assets/piano/Ds2.flac")), ("Fs2", include_bytes!("../assets/piano/Fs2.flac")),
+    ("A2", include_bytes!("../assets/piano/A2.flac")), ("C3", include_bytes!("../assets/piano/C3.flac")),
+    ("Ds3", include_bytes!("../assets/piano/Ds3.flac")), ("Fs3", include_bytes!("../assets/piano/Fs3.flac")),
+    ("A3", include_bytes!("../assets/piano/A3.flac")), ("C4", include_bytes!("../assets/piano/C4.flac")),
+    ("Ds4", include_bytes!("../assets/piano/Ds4.flac")), ("Fs4", include_bytes!("../assets/piano/Fs4.flac")),
+    ("A4", include_bytes!("../assets/piano/A4.flac")), ("C5", include_bytes!("../assets/piano/C5.flac")),
+    ("Ds5", include_bytes!("../assets/piano/Ds5.flac")), ("Fs5", include_bytes!("../assets/piano/Fs5.flac")),
+    ("A5", include_bytes!("../assets/piano/A5.flac")), ("C6", include_bytes!("../assets/piano/C6.flac")),
+    ("Ds6", include_bytes!("../assets/piano/Ds6.flac")), ("Fs6", include_bytes!("../assets/piano/Fs6.flac")),
+    ("A6", include_bytes!("../assets/piano/A6.flac")), ("C7", include_bytes!("../assets/piano/C7.flac")),
+    ("Ds7", include_bytes!("../assets/piano/Ds7.flac")), ("Fs7", include_bytes!("../assets/piano/Fs7.flac")),
+    ("A7", include_bytes!("../assets/piano/A7.flac")), ("C8", include_bytes!("../assets/piano/C8.flac")),
+];
+
+/// "C4" is MIDI 60, "Ds4" 63, "Fs4" 66, "A4" 69.
+fn note_of(name: &str) -> u8 {
+    let (pc, oct) = if let Some(o) = name.strip_prefix("Ds") { (3, o) } else if let Some(o) = name.strip_prefix("Fs") { (6, o) } else if let Some(o) = name.strip_prefix('A') { (9, o) } else { (0, &name[1..]) };
+    (12 * (oct.parse::<i32>().unwrap_or(4) + 1) + pc) as u8
+}
+
+fn decode(bytes: &[u8]) -> Option<Vec<f32>> {
+    let mut r = claxon::FlacReader::new(std::io::Cursor::new(bytes)).ok()?;
+    let shift = r.streaminfo().bits_per_sample.saturating_sub(16);
+    Some(r.samples().filter_map(Result::ok).map(|s| (s >> shift) as f32 / 32768.0).collect())
+}
+
+struct Voice {
+    note: u8,
+    root: usize,
+    pos: f64,
+    step: f64,
+    gain: f32,
+    env: f32,
+    held: bool,
+    released: bool,
+}
+
+#[derive(Default)]
+struct Piano {
+    samples: Vec<(u8, Vec<f32>)>,
+    voices: Vec<Voice>,
+    sustain: bool,
+    status: u8,
+    d1: Option<u8>,
+    rate: f64,
+}
+
+impl Piano {
+    fn parse(&mut self, m: &[u8]) {
+        for &b in m {
+            if b >= 0xf8 {
+                continue;
+            }
+            if b >= 0x80 {
+                self.status = if b < 0xf0 { b } else { 0 };
+                self.d1 = None;
+                continue;
+            }
+            if self.status == 0 || matches!(self.status & 0xf0, 0xc0 | 0xd0) {
+                continue;
+            }
+            match self.d1.take() {
+                None => self.d1 = Some(b),
+                Some(a) => self.event(self.status & 0xf0, a, b),
+            }
+        }
+    }
+
+    fn event(&mut self, kind: u8, a: u8, b: u8) {
+        match kind {
+            0x90 if b > 0 => self.note_on(a, b),
+            0x80 | 0x90 => {
+                for v in self.voices.iter_mut().filter(|v| v.note == a && v.held) {
+                    v.held = false;
+                    if !self.sustain {
+                        v.released = true;
+                    }
+                }
+            }
+            0xb0 if a == 64 => {
+                self.sustain = b >= 64;
+                if !self.sustain {
+                    self.voices.iter_mut().filter(|v| !v.held).for_each(|v| v.released = true);
+                }
+            }
+            0xb0 if a == 123 || a == 120 => self.voices.iter_mut().for_each(|v| v.released = true),
+            _ => {}
+        }
+    }
+
+    fn note_on(&mut self, note: u8, vel: u8) {
+        let Some((root, (rn, _))) = self.samples.iter().enumerate().min_by_key(|(_, (n, _))| (*n as i32 - note as i32).abs()) else { return };
+        let rn = *rn;
+        self.voices.iter_mut().filter(|v| v.note == note).for_each(|v| v.released = true); // the same key again: the old one fades
+        if self.voices.len() >= VOICES {
+            self.voices.remove(0); // the oldest goes
+        }
+        let step = 2f64.powf((note as f64 - rn as f64) / 12.0) * SRC_RATE / self.rate;
+        let gain = (vel as f32 / 127.0).powf(1.6) * 0.55;
+        self.voices.push(Voice { note, root, pos: 0.0, step, gain, env: 1.0, held: true, released: false });
+    }
+
+    fn mix(&mut self, out: &mut [f32]) {
+        out.iter_mut().for_each(|x| *x = 0.0);
+        let fade = 0.001f32.powf(1.0 / (0.35 * self.rate as f32)); // a let-go key: gone in about a third of a second
+        let samples = &self.samples;
+        self.voices.retain_mut(|v| {
+            let data = &samples[v.root].1;
+            for x in out.iter_mut() {
+                let p = v.pos as usize;
+                if p + 1 >= data.len() || v.env < 0.0005 {
+                    return false;
+                }
+                let f = (v.pos - p as f64) as f32;
+                *x += (data[p] * (1.0 - f) + data[p + 1] * f) * v.gain * v.env;
+                v.pos += v.step;
+                if v.released {
+                    v.env *= fade;
+                }
+            }
+            true
+        });
+        out.iter_mut().for_each(|x| *x = *x / (1.0 + x.abs())); // soft, never clips
+    }
+}
+
+fn piano() -> &'static Arc<Mutex<Piano>> {
+    static P: OnceLock<Arc<Mutex<Piano>>> = OnceLock::new();
+    P.get_or_init(|| Arc::new(Mutex::new(Piano::default())))
+}
+
+/// Starts the AIK Piano (the samples load on a thread of their own; the output stream lives as long as the app).
+pub fn start_piano() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let samples: Vec<(u8, Vec<f32>)> = PIANO_FILES.iter().filter_map(|(n, b)| decode(b).map(|s| (note_of(n), s))).collect();
+        piano().lock().unwrap().samples = samples;
+        let Some(device) = crate::mellotron::output() else { return };
+        let Ok(config) = device.default_output_config() else { return };
+        let channels = config.channels() as usize;
+        piano().lock().unwrap().rate = config.sample_rate().0 as f64;
+        let p = piano().clone();
+        let mut mono = Vec::new();
+        let mut render = move |frames: usize| -> Vec<f32> {
+            mono.resize(frames, 0.0);
+            if let Ok(mut pi) = p.lock() {
+                pi.mix(&mut mono);
+            }
+            mono.clone()
+        };
+        let err = |e| eprintln!("piano: {e}");
+        let sc: cpal::StreamConfig = config.clone().into();
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => device.build_output_stream(&sc, move |d: &mut [f32], _: &_| {
+                let m = render(d.len() / channels);
+                for (f, s) in d.chunks_mut(channels).zip(m) { f.iter_mut().for_each(|x| *x = s); }
+            }, err, None),
+            cpal::SampleFormat::I16 => device.build_output_stream(&sc, move |d: &mut [i16], _: &_| {
+                let m = render(d.len() / channels);
+                for (f, s) in d.chunks_mut(channels).zip(m) { f.iter_mut().for_each(|x| *x = (s * 32767.0) as i16); }
+            }, err, None),
+            _ => return,
+        };
+        let Ok(stream) = stream else { return };
+        if stream.play().is_err() {
+            return;
+        }
+        // keep it alive for good (it's silent while nothing plays)
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+            let _ = &stream;
+        }
+    });
+}
+
+/// Notes for the AIK Piano.
+pub fn piano_feed(m: &[u8]) {
+    if let Ok(mut p) = piano().lock() {
+        p.parse(m);
+    }
+}
+
+// ---- the lookout: hardware synths and keyboards plugged in later
+
+/// Controllers: keyboards and pads that only send (their names), never called a synth.
+const CONTROLLERS: [&str; 16] = ["minilab", "keystation", "launchkey", "launchpad", "oxygen", "keystep", "keylab", "nektar", "impact", "mpk", "midiplus",
+    "kontrol", "controller", "shuttle", "pad", "keyboard"];
+
+/// A hardware synth: a MIDI out port that isn't an FM-1 (the link has that), a controller, or another app's or a virtual port.
+pub fn is_synth(name: &str) -> bool {
+    let n = name.to_lowercase();
+    !crate::scope::is_fm1(&n) && crate::keys::plugged(name) && !CONTROLLERS.iter().any(|c| n.contains(c))
+        && !["microsoft gs", "wavetable", "fm-1 big screen", "midi through", "bus "].iter().any(|h| n.contains(h))
+}
+
+/// The synths the keyboard plays besides the FM-1, open now (by name).
+fn synths() -> &'static Mutex<Vec<(String, MidiOutputConnection)>> {
+    static S: OnceLock<Mutex<Vec<(String, MidiOutputConnection)>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// The names of the synths the keyboard plays now.
+pub fn synth_names() -> Vec<String> {
+    synths().lock().unwrap().iter().map(|(n, _)| n.clone()).collect()
+}
+
+/// Stops playing a synth (it stays found: Sound menu ticks it again).
+pub fn drop_synth(name: &str) {
+    let mut s = synths().lock().unwrap();
+    if let Some(i) = s.iter().position(|(n, _)| n == name) {
+        let (_, mut c) = s.remove(i);
+        for ch in 0..16u8 {
+            let _ = c.send(&[0xB0 | ch, 123, 0]);
+        }
+    }
+}
+
+/// Plays a synth (opens its port).
+pub fn add_synth(name: &str) -> bool {
+    if synths().lock().unwrap().iter().any(|(n, _)| n == name) {
+        return true;
+    }
+    let Ok(out) = MidiOutput::new(crate::APP_NAME) else { return false };
+    let Some(port) = out.ports().into_iter().find(|p| out.port_name(p).is_ok_and(|n| n == name)) else { return false };
+    match out.connect(&port, "FM-1 Big Screen lookout") {
+        Ok(c) => {
+            synths().lock().unwrap().push((name.to_string(), c));
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// What a keyboard plays besides the FM-1 (or the keyboard on the screen): every synth found and, when neither the
+/// FM-1 (`fm1_here`) nor any of them is here (and the Mellotron is off), the AIK Piano.
+pub fn others(m: &[u8], fm1_here: bool) {
+    let mut heard = fm1_here;
+    for (_, c) in synths().lock().unwrap().iter_mut() {
+        let _ = c.send(m);
+        heard = true;
+    }
+    if !heard && !crate::mellotron::is_on() {
+        piano_feed(m);
+    }
+}
+
+/// A notice for a few seconds: something new was plugged in.
+#[derive(Clone)]
+pub struct Flash {
+    pub title: String,
+    pub name: String,
+    pub note: String,
+    pub at: Instant,
+}
+
+/// Watches the MIDI ports (every second): new synths are played and flashed, new keyboards flashed.
+pub struct Lookout {
+    outs: HashSet<String>,
+    ins: HashSet<String>,
+    looked: Option<Instant>,
+    pub flash: Option<Flash>,
+}
+
+impl Lookout {
+    /// The ports already here aren't "new".
+    pub fn new() -> Lookout {
+        let outs = MidiOutput::new(crate::APP_NAME).map(|o| o.ports().iter().filter_map(|p| o.port_name(p).ok()).collect()).unwrap_or_default();
+        let ins = crate::keys::sources().into_iter().collect();
+        Lookout { outs, ins, looked: Some(Instant::now()), flash: None }
+    }
+
+    pub fn show(&mut self, title: &str, name: &str, note: &str) {
+        self.flash = Some(Flash { title: title.into(), name: name.into(), note: note.into(), at: Instant::now() });
+    }
+
+    /// The flash while it's up (4 s).
+    pub fn current(&mut self) -> Option<Flash> {
+        if self.flash.as_ref().is_some_and(|f| f.at.elapsed() > Duration::from_secs(4)) {
+            self.flash = None;
+        }
+        self.flash.clone()
+    }
+
+    pub fn look(&mut self) {
+        if self.looked.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.looked = Some(Instant::now());
+        let short = |n: &str| n.split(" (").next().unwrap_or(n).to_string();
+        let outs: HashSet<String> = MidiOutput::new(crate::APP_NAME).map(|o| o.ports().iter().filter_map(|p| o.port_name(p).ok()).collect()).unwrap_or_default();
+        let ins: HashSet<String> = crate::keys::sources().into_iter().collect();
+        let mut new_synth = false;
+        let fresh: Vec<String> = outs.difference(&self.outs).cloned().collect();
+        for n in &fresh {
+            if is_synth(n) && add_synth(n) {
+                self.show("New hardware synth found", &short(n), "Added: your keyboard plays it now (Sound menu to change)");
+                new_synth = true;
+            }
+        }
+        for n in synth_names() {
+            if !outs.contains(&n) {
+                drop_synth(&n); // unplugged
+            }
+        }
+        if !new_synth {
+            let fresh_in: Vec<String> = ins.difference(&self.ins).cloned().collect();
+            for n in &fresh_in {
+                if crate::keys::plugged(n) && !is_synth(n) && !crate::scope::is_fm1(n) {
+                    self.show("New MIDI keyboard found", &short(n), "It plays now");
+                }
+            }
+        }
+        self.outs = outs;
+        self.ins = ins;
+    }
+}

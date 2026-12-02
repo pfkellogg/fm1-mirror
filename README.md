@@ -42,6 +42,17 @@ On the other end, my app catches the screen and makes it readable: as big as you
 high-contrast colours if you want, with the spyglass for notes and chords beside it. FM-1 Big Screen runs on Mac, Windows,
 Linux and Android, and iPhone and iPad are coming.
 
+### The Lookout (new in 1.3.40)
+
+**Nobody waits.** Open the app with nothing plugged in and it plays at once:
+
+- **No synth?** The built-in **AIK Piano** plays what your keyboard plays, out of this device's speakers. It's a grand piano inside the app: the Salamander Grand Piano, the same recordings as our free FM-1 piano AIK GRAND.
+- **No MIDI keyboard?** A **keyboard on the screen** (two octaves, black keys too): click or touch it.
+- **The Lookout:** the app keeps watching. Plug in an **FM-1** or **any USB synth** and a big **"New hardware synth found"**
+  fills the screen for a few seconds; the synth is added to what your keyboard plays (the Sound menu to change). Plug in a
+  keyboard and **"New MIDI keyboard found"** says so, and the keyboard on the screen steps aside.
+- "How to plug in an FM-1 ›" opens the step-by-step page whenever you want it.
+
 ## Download
 
 Click the file for your computer. These links always give the newest version.
@@ -387,5 +398,7 @@ M-VAVE doesn't support it.
 ## License
 
 GPL-3.0 (see LICENSE), like M-VAVE's FM1 Open application code it builds on.
+
+The AIK Piano's samples: the Salamander Grand Piano by Alexander Holm, CC BY 3.0.
 
 Contact: **pfkellogg@gmail.com**
