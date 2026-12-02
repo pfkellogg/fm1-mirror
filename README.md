@@ -50,10 +50,15 @@ Linux and Android, and iPhone and iPad are coming.
 - **No MIDI keyboard?** A **keyboard on the screen** (two octaves, black keys too): click or touch it.
 - **An FM-1 but no MIDI keyboard?** **Lights** comes on by itself: the FM-1's own keys, under its screen, light up blue
   as you play them (Big Screen firmwares with Key Lights). It goes off again when a keyboard is plugged in, unless you set it yourself.
-- **Three AIK Piano flavors** (the **Sound** menu, at the bottom, any time; or the **AIK Piano: … ›** button on the Lookout screen; remembered):
+- **Four AIK Piano flavors** (the **Sound** menu, at the bottom, any time; or the **AIK Piano: … ›** button on the Lookout screen; remembered). They tune the built-in **AIK Piano** and the **AIK Grand Piano** sound
+  (the Sound menu's piano, which plays with the FM-1), and the spyglass says which ("AIK Piano · Rick's flavor"):
   - **Regular**: equal temperament, today's tuning.
   - **Stretched**: like a piano tuner leaves a real piano, the lows a little flat and the highs a little sharp (the Railsback curve).
-  - **Rick's flavor**: quarter-comma meantone on C, for Rick Doss, whose favorite it is: pure major thirds, sweet in C and nearby keys, and the G#–Eb "wolf" fifth. A4 stays at 440 in all three. Hear them: https://youtu.be/MuuqBqdE2Kc
+  - **Rick's flavor**: quarter-comma meantone on C, for Rick Doss, whose favorite it is: pure major thirds, sweet in C and nearby keys, and the G#–Eb "wolf" fifth.
+  - **Adaptive** (pure in every key): it follows what you play, like Rick's Roland: the notes you hold are found as a chord
+    and tuned pure from its root, thirds and fifths pure in every key, no wolf. The root stays at equal temperament, so
+    the piano never drifts; a held note glides the few cents to its new place when the chord changes.
+  A4 stays at 440 in all four. Hear the first three: https://youtu.be/MuuqBqdE2Kc
 - **The Lookout:** the app keeps watching. Plug in an **FM-1** or **any USB synth** and a big **"New hardware synth found"**
   fills the screen for a few seconds; the synth is added to what your keyboard plays (the Sound menu to change). Plug in a
   keyboard and **"New MIDI keyboard found"** says so, and the keyboard on the screen steps aside.
@@ -93,7 +98,7 @@ open FM-1 Big Screen.
 ## The sounds (25, and Rich)
 
 **Sound › Get sounds…** lists every sound, each to download on its own, or **Get all** flute, strings, choir, shakuhachi, flugelhorn, trumpet, violin, brass, sitar, French horn, harmonica, alto sax, clarinet, oboe, accordion, vibraphone, triangle, Tibetan bells (tingsha) and Triangle Bells (FM: the triangle frequency-modulated by the Tibetan bells), and five more FM sounds: FM Electric Piano, FM Tubular Bells, Glass Choir (the choir modulated by the Tibetan bells), Crystal Strings (the strings by the vibraphone) and Glass Harmonica (the flute by the vibraphone), all
-Mellotron-style tape sounds made from scratch by programs (no recordings: free to use in your own music), a **Grand Piano**
+Mellotron-style tape sounds made from scratch by programs (no recordings: free to use in your own music), the **AIK Grand Piano**
 (made from the [Salamander Grand Piano](https://github.com/sfzinstruments/SalamanderGrandPiano), a Yamaha C5 recorded by Alexander Holm,
 CC-BY 3.0), and **Rich**
 (GeneralUser GS by S. Christian Collins, from our own copy).
@@ -296,7 +301,7 @@ The seventh: **[NACHTFAHRT + FM-1 Big Screen](https://github.com/pfkellogg/fm1-n
 
 **Sound menu** (from 1.3.26): one **Sound** menu in the bar picks what you hear, in one click: **FM-1 only**, **Rich sounds**, or a Mellotron (flute, strings, choir); **Hear the FM-1 too** (on: the FM-1's own sound as well; off: only the one from the computer), **Sweeten**, Rich's instrument, and **Get sounds…** are in it too. It replaces the Mellotron button (which stepped through the sounds, then off, with no quick way back), the FM-1 / Mellotron lights and the Sweeten button. The bar wraps onto a new row when the window is narrow, so nothing is cut off.
 
-**Sounds together, and a light for each** (from 1.3.32): the **Sound** menu is sorted into families (**Keys**: Grand Piano, Vibraphone, Accordion; **Strings and voices**: Strings, Violin, Choir, Sitar; **Brass**: Trumpet, Flugelhorn, Brass, French Horn; **Woodwinds**: Flute, Shakuhachi, Alto Sax, Clarinet, Oboe, Harmonica; **Rich**), each sound with a light: click one to light it, click it again to turn it off, and light as many as you like to play them together (the menu stays open while you pick). In the bar, right after the Sound button, a small green light shows each sound you hear, the FM-1's own included (with **Hear the FM-1 too**): two sounds, two lights; three, three. They stay together on one row. Click a light in the bar to turn that sound off. The Sound button names what's on ("Sound: Sitar + Strings", or "Sound: 3 sounds"). The **Get sounds…** window always fits inside the app with its ✕ in sight (in 1.3.31 a long list could push it off the top), and the names read properly: Grand Piano, Alto Sax, French Horn.
+**Sounds together, and a light for each** (from 1.3.32): the **Sound** menu is sorted into families (**Keys**: AIK Grand Piano, Vibraphone, Accordion; **Strings and voices**: Strings, Violin, Choir, Sitar; **Brass**: Trumpet, Flugelhorn, Brass, French Horn; **Woodwinds**: Flute, Shakuhachi, Alto Sax, Clarinet, Oboe, Harmonica; **Rich**), each sound with a light: click one to light it, click it again to turn it off, and light as many as you like to play them together (the menu stays open while you pick). In the bar, right after the Sound button, a small green light shows each sound you hear, the FM-1's own included (with **Hear the FM-1 too**): two sounds, two lights; three, three. They stay together on one row. Click a light in the bar to turn that sound off. The Sound button names what's on ("Sound: Sitar + Strings", or "Sound: 3 sounds"). The **Get sounds…** window always fits inside the app with its ✕ in sight (in 1.3.31 a long list could push it off the top), and the names read properly: Grand Piano, Alto Sax, French Horn.
 
 **A Contour ShuttleXpress (or ShuttlePRO) as a knob remote** (from 1.3.34, a pre-release; tested on a Mac with a real ShuttleXpress, Windows and Linux built but not yet tried): plug it in and the app finds it, no Contour software needed ([video](https://youtu.be/mReQ0qHMnH4); Android: 1.6.21). The **inner dial** turns the chosen knob, one notch = one click of the real knob; the **outer ring** turns it fast (further = faster). **Button 1 / 2**: previous / next knob (it's ringed in yellow in the Big Knobs); **hold 1**: says which FM-1 and knob you're on; **hold 2**: speech on or off. **Button 3**: SEL, pressed as long as you hold it. **Button 4**: the next FM-1 (**hold 4**: Side by side or one at a time). **Button 5**: the lock (locked, one turn moves every FM-1, the real ones included). Everything is said out loud (the system's voice) and shown big. On Linux, reading the Shuttle may need a udev rule giving your user access to it (vendor 0b33).
 
