@@ -48,6 +48,8 @@ Linux and Android, and iPhone and iPad are coming.
 
 - **No synth?** The built-in **AIK Piano** plays what your keyboard plays, out of this device's speakers. It's a grand piano inside the app: the Salamander Grand Piano, the same recordings as our free FM-1 piano AIK GRAND.
 - **No MIDI keyboard?** A **keyboard on the screen** (two octaves, black keys too): click or touch it.
+- **An FM-1 but no MIDI keyboard?** **Lights** comes on by itself: the FM-1's own keys, under its screen, light up blue
+  as you play them (Big Screen firmwares with Key Lights). It goes off again when a keyboard is plugged in, unless you set it yourself.
 - **The Lookout:** the app keeps watching. Plug in an **FM-1** or **any USB synth** and a big **"New hardware synth found"**
   fills the screen for a few seconds; the synth is added to what your keyboard plays (the Sound menu to change). Plug in a
   keyboard and **"New MIDI keyboard found"** says so, and the keyboard on the screen steps aside.
