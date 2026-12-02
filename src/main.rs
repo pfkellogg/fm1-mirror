@@ -464,6 +464,8 @@ struct App {
     /// Big Knobs (the FM-1's eight knobs, big) and Key Lights (its lit keys and buttons, big): remembered.
     knobs_on: bool,
     lights_on: bool,
+    /// The Lookout turned Lights on (an FM-1 and no MIDI keyboard: its keys light up as they're played); off again when a keyboard comes.
+    lights_auto: bool,
     knobs: knobs::Knobs,
     /// The MIDI debugger's window (debugui.rs).
     #[cfg(feature = "debugger")]
@@ -619,6 +621,7 @@ impl App {
                 saved["knobs"].as_bool().unwrap_or(false)
             },
             lights_on: saved["lights"].as_bool().unwrap_or(false),
+            lights_auto: false,
             knobs: knobs::Knobs::default(),
             #[cfg(feature = "debugger")]
             dbg: debugui::DebugUi::default(),
@@ -706,7 +709,7 @@ impl App {
     fn store(&self) {
         let Some(path) = settings_path() else { return };
         let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on, "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
+        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on && !self.lights_auto, "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
         #[cfg(feature = "debugger")]
         {
             s["debugger_dark"] = json!(debugui::is_dark());
@@ -2127,6 +2130,7 @@ impl App {
                 .on_hover_text("Key Lights: the FM-1's keys and buttons, big, lit when they're lit on the FM-1 (where your fingers hide them)")
                 .clicked() {
                 self.lights_on = !self.lights_on;
+                self.lights_auto = false; // (yours now: the Lookout leaves it alone)
                 self.store();
             }
             if ui.selectable_label(self.double.is_some(), "Double")
@@ -2615,6 +2619,15 @@ impl eframe::App for App {
             self.plug_help = false;
         }
         self.had_link = self.link.is_some();
+        // an FM-1 and no MIDI keyboard: Lights (the FM-1's keys, lit as they're played) comes on by itself
+        let want_lights = self.link.is_some() && self.keys.is_none();
+        if want_lights && !self.lights_on {
+            self.lights_on = true;
+            self.lights_auto = true;
+        } else if !want_lights && self.lights_auto {
+            self.lights_on = false;
+            self.lights_auto = false;
+        }
         #[cfg(feature = "debugger")]
         self.debug_window(ctx);
         self.keep_linked(ctx);
