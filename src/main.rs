@@ -2005,6 +2005,7 @@ impl App {
             };
             let mut toggles: Vec<(String, bool)> = Vec::new();
             let mut only_fm1 = false;
+            let mut flavor_pick: Option<u8> = None;
             let (mut hear_fm1, mut sweeten_now, mut more) = (self.fm1_with_mellotron, self.sweeten, false);
             let mut new_pick = *rich::PICK.lock().unwrap();
             let pick_before = new_pick;
@@ -2075,6 +2076,15 @@ impl App {
                     .on_hover_text("On: the FM-1's own sound as well. Off: only the sounds ticked above");
                 ui.add_enabled(!picked.is_empty(), egui::Checkbox::new(&mut sweeten_now, "Sweeten"))
                     .on_hover_text("As a good stereo makes it: a little warmth and air, soft saturation, stereo width and a small room");
+                // the AIK Piano's flavor (it plays when no FM-1 or other synth is plugged in: the Lookout)
+                ui.separator();
+                ui.label(egui::RichText::new("AIK Piano (plays when no synth is plugged in)").strong().color(Color32::from_rgb(255, 210, 31)));
+                let cur = lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed);
+                for (i, n) in lookout::TUNINGS.iter().enumerate() {
+                    if ui.selectable_label(cur == i as u8, *n).clicked() {
+                        flavor_pick = Some(i as u8);
+                    }
+                }
                 ui.separator();
                 if ui.button("Get sounds…").clicked() {
                     more = true;
@@ -2083,6 +2093,10 @@ impl App {
             }).response.on_hover_text("What you hear: the FM-1 alone, or one or several sounds from this computer as you play");
             if only_fm1 {
                 self.set_mellotron(String::new());
+            }
+            if let Some(f) = flavor_pick {
+                lookout::TUNING.store(f, std::sync::atomic::Ordering::Relaxed);
+                self.store();
             }
             for (id, on) in toggles {
                 self.toggle_sound(&id, on);

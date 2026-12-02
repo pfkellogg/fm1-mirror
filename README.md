@@ -50,7 +50,7 @@ Linux and Android, and iPhone and iPad are coming.
 - **No MIDI keyboard?** A **keyboard on the screen** (two octaves, black keys too): click or touch it.
 - **An FM-1 but no MIDI keyboard?** **Lights** comes on by itself: the FM-1's own keys, under its screen, light up blue
   as you play them (Big Screen firmwares with Key Lights). It goes off again when a keyboard is plugged in, unless you set it yourself.
-- **Three AIK Piano flavors** (the **AIK Piano: … ›** button on the Lookout screen; remembered):
+- **Three AIK Piano flavors** (the **Sound** menu, at the bottom, any time; or the **AIK Piano: … ›** button on the Lookout screen; remembered):
   - **Regular**: equal temperament, today's tuning.
   - **Stretched**: like a piano tuner leaves a real piano, the lows a little flat and the highs a little sharp (the Railsback curve).
   - **Rick's flavor**: quarter-comma meantone on C, for Rick Doss, whose favorite it is: pure major thirds, sweet in C and nearby keys, and the G#–Eb "wolf" fifth. A4 stays at 440 in all three. Hear them: https://youtu.be/MuuqBqdE2Kc
