@@ -9,6 +9,7 @@
 //! what's played (keys.rs, glass.rs), as in FM-1 Big Screen + Spyglass on Android.
 
 mod bigscreen2;
+mod birds;
 mod chord;
 mod debug;
 #[cfg(feature = "debugger")]
@@ -2164,6 +2165,17 @@ impl App {
             if self.double.is_some() && ui.button("Sliders").on_hover_text("Double's sliders: Delay, Drift, Level, Width").clicked() {
                 self.double_view = true;
             }
+            if self.port.contains("BIRDS") {          // BIG SCREEN BIRDS OF THE WORLD: your own bird song onto the FM-1
+                if ui.button("Upload bird song…").on_hover_text("Choose a recording of a bird: it's traced into whistles and sent to the FM-1, which keeps it as YOUR BIRD (OCT+ after #27). SEL on the FM-1 plays your real recording here").clicked() {
+                    if let Some(l) = &self.link {
+                        birds::upload(l.out.clone());
+                    }
+                }
+                let st = birds::status().lock().unwrap().clone();
+                if !st.is_empty() {
+                    ui.label(st);
+                }
+            }
             if ui.selectable_label(self.tour.is_some(), if self.tour.is_some() { "Stop tour" } else { "Learn" })
                 .on_hover_text("Learn this firmware: a spoken tour of the firmware on your FM-1, about three minutes. It opens each page for you (nothing is recorded, saved or cleared). Key: L")
                 .clicked() {
@@ -2346,6 +2358,17 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
                         s.lights = Some(l);
                         ctx.request_repaint();
                     }
+                }
+                if let Some(n) = birds::real(m) {          // BIG SCREEN BIRDS OF THE WORLD: SEL's REAL
+                    birds::play_real(n);
+                }
+                if let Some(st) = birds::reply(m) {
+                    *birds::status().lock().unwrap() = match st {
+                        0 => "Saved on the FM-1: YOUR BIRD (OCT+ after #27)".into(),
+                        1 => "It didn't arrive whole: upload it again".into(),
+                        _ => "The FM-1 couldn't save it".into(),
+                    };
+                    ctx.request_repaint();
                 }
                 if let Some(name) = screen::sound(m) {
                     if s.sound.as_deref() != Some(name.as_str()) {
