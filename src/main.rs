@@ -253,6 +253,9 @@ impl Link {
         if self.fb.is_active() {
             let mut panel = self.fb.panel.lock().unwrap();
             remote(&mut panel);
+            if let Some(c) = panel.console() {              // keys: also through the console (fm1base.rs Remote)
+                let _ = self.out.lock().unwrap().send(&c);
+            }
             if let Some(f) = panel.next() {
                 if debug::check(&self.name, debug::Dir::Out, &f, "app window", false) {
                     let _ = self.out.lock().unwrap().send(&f);
@@ -1874,6 +1877,9 @@ impl App {
                 if fb.is_active() {
                     let mut panel = fb.panel.lock().unwrap();
                     panel.press(id, false);
+                    if let Some(c) = panel.console() {
+                        let _ = out.lock().unwrap().send(&c);
+                    }
                     if let Some(f) = panel.next() {
                         let _ = out.lock().unwrap().send(&f);
                     }

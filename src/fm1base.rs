@@ -118,6 +118,11 @@ pub struct Remote {
     master: Option<u16>,
     /// Presses and lets-go, in order (op 1 a button, op 2 a key; a, down).
     presses: std::collections::VecDeque<(u8, u8, u8)>,
+    /// The keys held, also sent through fm1-base's console remote (F0 7D 'L' 'C' 02 keys F7, main_fm1.c remote_frame):
+    /// an app that reads its keys' velocity (lib/touch.c touch_keys) drops the mirror remote's keys on the keys it reads
+    /// by touch (the lower ones on most FM-1s), but takes the console's (plat_remote_keys). Sent at once, not queued.
+    console_keys: u32,
+    console: Option<[u8; 10]>,
 }
 
 impl Remote {
@@ -135,9 +140,17 @@ impl Remote {
         let ev = if id < 14 {
             (1, if id >= 2 { id - 2 } else { 12 + id }, down as u8) // its B_*: FX.. REC, then OCT- OCT+
         } else {
-            (2, (id - 14).min(26), down as u8)
+            let k = (id - 14).min(26);
+            self.console_keys = if down { self.console_keys | 1 << k } else { self.console_keys & !(1 << k) };
+            let c = self.console_keys;
+            self.console = Some([0xF0, 0x7D, 0x4C, 0x43, 2, (c & 127) as u8, (c >> 7 & 127) as u8, (c >> 14 & 127) as u8, (c >> 21 & 127) as u8, 0xF7]);
+            (2, k, down as u8)
         };
         self.presses.push_back(ev);
+    }
+    /// The console's keys frame to send now, if the keys changed.
+    pub fn console(&mut self) -> Option<[u8; 10]> {
+        self.console.take()
     }
     pub fn answered(&mut self) {
         self.waiting = None;
