@@ -380,3 +380,112 @@ mod tests {
         assert_eq!(super::reply(&[0xF0, 0x7D, b'F', b'S', 9, 3, 0, 0xF7]), Some(0));
     }
 }
+
+use eframe::egui;
+// ---- the spyglass shows the bird on show, not the note (BIG SCREEN BIRDS OF THE WORLD)
+// The firmware says which bird is on its screen: F0 7D 'F' 'S' 0A b F7 (b 0..26 the birds by rank, 27 YOUR BIRD).
+// Older builds don't: then the key clicked on the Lights strip (key k is bird k) stands in. The photos and names are
+// <settings>/birds/NN.rgba (256x256 RGBA) and names.json, put there by fm1-birds' tools/glass_photos.py.
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static SAID: AtomicBool = AtomicBool::new(false);       // the firmware announces: keys don't stand in
+static SHOWN: AtomicU8 = AtomicU8::new(255);
+
+/// The FM-1 runs Birds (its port is "BIRDS FM-1"): the spyglass shows birds.
+pub fn set_active(on: bool) {
+    ACTIVE.store(on, Ordering::Relaxed);
+    // (testing: FM1_BIRDS_SHOW=n shows bird n, 1..28, as if the FM-1 had said so)
+    static T: OnceLock<()> = OnceLock::new();
+    T.get_or_init(|| if let Some(n) = std::env::var("FM1_BIRDS_SHOW").ok().and_then(|v| v.parse::<u8>().ok()) { SHOWN.store(n.saturating_sub(1), Ordering::Relaxed) });
+}
+/// The firmware's "this bird is on show".
+pub fn shown_msg(m: &[u8]) -> Option<u8> {
+    (m.len() == 7 && m[..5] == [0xF0, 0x7D, b'F', b'S', 0x0A] && m[6] == 0xF7 && m[5] <= 27).then_some(m[5])
+}
+pub fn set_shown(b: u8) { SAID.store(true, Ordering::Relaxed); SHOWN.store(b, Ordering::Relaxed) }
+/// A key of the Lights strip pressed (0..26): its bird, unless the firmware says itself.
+pub fn key(k: u8) { if !SAID.load(Ordering::Relaxed) && k < 27 { SHOWN.store(k, Ordering::Relaxed) } }
+
+fn photo(ctx: &egui::Context, b: u8) -> Option<egui::TextureHandle> {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<u8, Option<egui::TextureHandle>>>> = OnceLock::new();
+    let mut c = CACHE.get_or_init(Default::default).lock().unwrap();
+    c.entry(b).or_insert_with(|| {
+        let px = std::fs::read(dir()?.join(format!("{:02}.rgba", b as u32 + 1))).ok()?;
+        (px.len() == 256 * 256 * 4).then(|| ctx.load_texture(format!("bird{b}"), egui::ColorImage::from_rgba_unmultiplied([256, 256], &px), egui::TextureOptions::LINEAR))
+    }).clone()
+}
+fn names() -> &'static serde_json::Value {
+    static N: OnceLock<serde_json::Value> = OnceLock::new();
+    N.get_or_init(|| dir().and_then(|d| std::fs::read(d.join("names.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+}
+
+/// The eyepiece with the bird on show: its photo filling the glass, its rank at the top, its names at the bottom.
+/// False (draw the usual spyglass) when the FM-1 isn't running Birds or no bird has been shown yet.
+pub fn draw_glass(ctx: &egui::Context, p: &egui::Painter, c: egui::Pos2, d: f32) -> bool {
+    use egui::{vec2, Color32, FontId, Pos2, Rect, Stroke};
+    let b = SHOWN.load(Ordering::Relaxed);
+    if !ACTIVE.load(Ordering::Relaxed) || b > 27 {
+        return false;
+    }
+    crate::glass::lens(p, c, d / 2.0, d);
+    let r = d / 2.0 - (d * 0.05).max(7.0);
+    if let Some(t) = photo(ctx, b) {
+        // a circle of the photo: a fan of triangles, each corner's place in the photo the same as on the glass
+        let mut m = egui::Mesh::with_texture(t.id());
+        let n = 96;
+        m.vertices.push(egui::epaint::Vertex { pos: c, uv: Pos2::new(0.5, 0.5), color: Color32::WHITE });
+        for k in 0..=n {
+            let a = std::f32::consts::TAU * k as f32 / n as f32;
+            let (s, co) = a.sin_cos();
+            m.vertices.push(egui::epaint::Vertex { pos: c + vec2(co, s) * r, uv: Pos2::new(0.5 + co * 0.5, 0.5 + s * 0.5), color: Color32::WHITE });
+            if k > 0 { m.indices.extend_from_slice(&[0, k as u32, k as u32 + 1]); }
+        }
+        p.add(m);
+        // the glass's dark edge over the photo, so it sits in the eyepiece
+        for i in 0..6 {
+            let w = r * 0.03;
+            p.circle_stroke(c, r - w * (i as f32 + 0.5), Stroke::new(w, Color32::from_black_alpha((110.0 * (1.0 - i as f32 / 6.0)) as u8)));
+        }
+    }
+    let info = &names()[(b as u32 + 1).to_string()];
+    let en = info["en"].as_str().map(str::to_string).unwrap_or_else(|| format!("Bird #{}", b as u32 + 1));
+    let es = info["es"].as_str().unwrap_or("").to_string();
+    // the names, on a band of dark glass across the lower part
+    let size = (d * 0.075).max(12.0);
+    let fit = |t: &str, s: f32, room: f32, col: Color32| {
+        let g = p.layout_no_wrap(t.to_string(), FontId::proportional(s), col);
+        if g.size().x <= room { g } else { p.layout_no_wrap(t.to_string(), FontId::proportional(s * room / g.size().x), col) }
+    };
+    let g1 = fit(&en, size, r * 1.55, Color32::from_rgb(250, 236, 200));
+    let g2 = fit(&es, size * 0.62, r * 1.45, Color32::from_rgb(230, 190, 90));
+    let h = g1.size().y + if es.is_empty() { 0.0 } else { g2.size().y } + size * 0.35;
+    let band = Rect::from_center_size(c + vec2(0.0, r * 0.62), vec2(g1.size().x.max(g2.size().x) + size, h));
+    p.rect_filled(band, egui::CornerRadius::same((size * 0.5) as u8), Color32::from_rgba_unmultiplied(10, 12, 14, 200));
+    p.galley(Pos2::new(band.center().x - g1.size().x / 2.0, band.min.y + size * 0.15), g1.clone(), Color32::WHITE);
+    if !es.is_empty() {
+        p.galley(Pos2::new(band.center().x - g2.size().x / 2.0, band.min.y + size * 0.15 + g1.size().y), g2, Color32::WHITE);
+    }
+    // its rank, a gold chip at the top
+    let rank = if b == 27 { "YOUR BIRD".to_string() } else { format!("#{}", b as u32 + 1) };
+    let g = p.layout_no_wrap(rank, FontId::proportional(size * 0.8), Color32::from_rgb(20, 16, 8));
+    let chip = Rect::from_center_size(c - vec2(0.0, r * 0.86), g.size() + vec2(size * 0.8, size * 0.25));
+    p.rect_filled(chip, egui::CornerRadius::same((chip.height() / 2.0) as u8), Color32::from_rgb(232, 190, 80));
+    p.galley(chip.center() - g.size() / 2.0, g, Color32::WHITE);
+    true
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+    #[test]
+    fn the_firmware_says_which_bird_and_then_keys_dont() {
+        assert_eq!(shown_msg(&[0xF0, 0x7D, b'F', b'S', 0x0A, 5, 0xF7]), Some(5));
+        assert_eq!(shown_msg(&[0xF0, 0x7D, b'F', b'S', 0x08, 5, 0xF7]), None, "REAL is another message");
+        assert_eq!(shown_msg(&[0xF0, 0x7D, b'F', b'S', 0x0A, 40, 0xF7]), None);
+        key(3);
+        assert_eq!(SHOWN.load(Ordering::Relaxed), 3, "an older firmware: the key stands in");
+        set_shown(9);
+        key(4);
+        assert_eq!(SHOWN.load(Ordering::Relaxed), 9, "once the firmware speaks, it decides");
+    }
+}

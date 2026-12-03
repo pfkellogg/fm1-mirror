@@ -216,7 +216,7 @@ impl Glass {
 
 /// A spyglass's eyepiece: see-through dark glass, darker toward the edge (no dot of light at 11 o'clock: nothing on the glass),
 /// and a knurled brass rim lit from the top left (Synth Spyglass's lens()).
-fn lens(p: &Painter, c: Pos2, r: f32, d: f32) {
+pub(crate) fn lens(p: &Painter, c: Pos2, r: f32, d: f32) {
     use std::f32::consts::TAU;
     let rim = (d * 0.05).max(7.0);
     let glass_r = r - rim;

@@ -1011,7 +1011,7 @@ impl App {
                 tour::Cmd::Say(_) => {}
                 tour::Cmd::Press(id, down) => {
                     if let Some(l) = &self.link {
-                        l.send_remote(&knobs::press(id, down), |p| p.press(id, down));
+                        { if down && id >= 14 { birds::key(id - 14) } l.send_remote(&knobs::press(id, down), |p| p.press(id, down)); }
                     }
                 }
                 tour::Cmd::Turn(k, n) => {
@@ -1894,7 +1894,7 @@ impl App {
     /// Presses (or lets go of) an FM-1 button or key, the way the Lights strip does.
     fn send_press(&self, id: u8, down: bool) {
         for l in self.targets() {
-            l.send_remote(&knobs::press(id, down), |p| p.press(id, down));
+            { if down && id >= 14 { birds::key(id - 14) } l.send_remote(&knobs::press(id, down), |p| p.press(id, down)); }
         }
     }
 
@@ -2165,6 +2165,7 @@ impl App {
             if self.double.is_some() && ui.button("Sliders").on_hover_text("Double's sliders: Delay, Drift, Level, Width").clicked() {
                 self.double_view = true;
             }
+            birds::set_active(self.port.contains("BIRDS"));
             if self.port.contains("BIRDS") {          // BIG SCREEN BIRDS OF THE WORLD: your own bird song onto the FM-1
                 if ui.button("Upload bird song…").on_hover_text("Choose a recording of a bird: it's traced into whistles and sent to the FM-1, which keeps it as YOUR BIRD (OCT+ after #27). SEL on the FM-1 plays your real recording here").clicked() {
                     if let Some(l) = &self.link {
@@ -2359,6 +2360,10 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
                         ctx.request_repaint();
                     }
                 }
+                if let Some(b) = birds::shown_msg(m) {     // BIG SCREEN BIRDS OF THE WORLD: the bird on show, for the spyglass
+                    birds::set_shown(b);
+                    ctx.request_repaint();
+                }
                 if let Some(n) = birds::real(m) {          // BIG SCREEN BIRDS OF THE WORLD: SEL's REAL
                     birds::play_real(n);
                 }
@@ -2536,7 +2541,9 @@ impl App {
             self.store();
         }
         let sound = lookout::header(mellotron::label().or_else(lookout::label).or_else(|| self.shared.lock().unwrap().sound.clone().map(|s| format!("FM-1 \u{00B7} {s}"))).map(|s| if double::is_on() { format!("{s} + Double") } else { s }));
-        self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        if !birds::draw_glass(ctx, ui.painter(), c, d) {   // Birds: the bird on show instead of the note
+            self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        }
         if ui.rect_contains_pointer(Rect::from_center_size(c, vec2(d, d))) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
         }
@@ -2625,7 +2632,9 @@ fn float_ui(ctx: &egui::Context, float: &Mutex<Float>, played: &Mutex<keys::Play
             ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
         }
         let (hearing, wave, wave2) = hear(sound_in, &f.glass);
-        f.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        if !birds::draw_glass(ctx, ui.painter(), c, d) {
+            f.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        }
         if ui.rect_contains_pointer(area) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
         }
@@ -2827,7 +2836,7 @@ impl eframe::App for App {
                 .frame(egui::Frame::new().fill(Color32::from_gray(12)).inner_margin(egui::Margin::same(6)))
                 .show(ctx, |ui| knobs::lights_ui(ui, l, knobs::played_keys(&played), seen, held, &mut |id, down| {
                     for lk in &links {
-                        lk.send_remote(&knobs::press(id, down), |p| p.press(id, down));
+                        { if down && id >= 14 { birds::key(id - 14) } lk.send_remote(&knobs::press(id, down), |p| p.press(id, down)); }
                     }
                 }));
         }
