@@ -31,6 +31,7 @@ mod screen;
 mod smooth;
 mod sweeten;
 mod tour;
+mod speak;
 mod voice;
 mod staff;
 mod usbname;
@@ -489,6 +490,8 @@ struct App {
     listen: listen::Listen,
     /// Learn this firmware (tour.rs): the tour running, if one is.
     tour: Option<tour::Tour>,
+    /// Speak the screen (speak.rs): the FM-1's screen read out loud, for blind and low-vision players. Keys V, R.
+    speaker: speak::Speaker,
     /// Learn asked for before the FM-1 said which firmware it runs: started once it does (or after 10 s).
     tour_wanted: Option<Instant>,
     /// The tour's caption (its step, its words), shown in the bottom bar's room; Stop clicked there.
@@ -640,6 +643,7 @@ impl App {
             double: None,
             listen: listen::Listen::default(),
             tour: None,
+            speaker: speak::Speaker::default(),
             tour_wanted: None,
             tour_caption: None,
             tour_stop: false,
@@ -943,6 +947,22 @@ impl App {
     }
 
     /// Learn this firmware: start the tour for the firmware on the FM-1 (the Learn button, or L), or stop it.
+    /// Speak the screen: hands the screen and the sound's name to the speaker each frame.
+    fn speak_frame(&mut self, ctx: &egui::Context) {
+        if !self.speaker.on {
+            return;
+        }
+        let (busy, sound) = {
+            let s = self.shared.lock().unwrap();
+            let sound = s.sound.clone();
+            (self.speaker.tick(s.last, &s.screen.pixels, screen::SIZE), sound)
+        };
+        self.speaker.sound(sound.as_deref());
+        if busy {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+    }
+
     fn toggle_tour(&mut self) {
         if self.tour.take().is_some() {
             self.voice_out = None;
@@ -2164,6 +2184,11 @@ impl App {
             if self.double.is_some() && ui.button("Sliders").on_hover_text("Double's sliders: Delay, Drift, Level, Width").clicked() {
                 self.double_view = true;
             }
+            if ui.selectable_label(self.speaker.on, "Speak")
+                .on_hover_text("Speak the screen: the words on the FM-1's screen read out loud as they change (through VoiceOver when it's on). For blind and low-vision players. Key: V. R reads the whole screen again")
+                .clicked() {
+                self.speaker.toggle();
+            }
             if ui.selectable_label(self.tour.is_some(), if self.tour.is_some() { "Stop tour" } else { "Learn" })
                 .on_hover_text("Learn this firmware: a spoken tour of the firmware on your FM-1, about three minutes. It opens each page for you (nothing is recorded, saved or cleared). Key: L")
                 .clicked() {
@@ -2690,6 +2715,18 @@ impl eframe::App for App {
                 i.key_pressed(egui::Key::L),
             )
         });
+        let (speak_key, again_key) = ctx.input(|i| (i.key_pressed(egui::Key::V), i.key_pressed(egui::Key::R)));
+        // FM1_SPEAK=1: Speak the screen on from the start
+        static SPEAK_AT_START: std::sync::Once = std::sync::Once::new();
+        let mut speak_at_start = false;
+        SPEAK_AT_START.call_once(|| speak_at_start = std::env::var("FM1_SPEAK").is_ok_and(|v| v == "1"));
+        if speak_key || (speak_at_start && !self.speaker.on) {
+            self.speaker.toggle();
+        }
+        if again_key && self.speaker.on {
+            self.speaker.again();
+        }
+        self.speak_frame(ctx);
         if learn_key {
             self.toggle_tour();
         }
