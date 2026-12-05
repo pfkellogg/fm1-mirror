@@ -245,6 +245,10 @@ struct Link {
     lost: Arc<std::sync::atomic::AtomicBool>,
     /// Its fm1-base mirror, if it speaks that one (this FM-1's own: several FM-1s can be linked at once).
     fb: Arc<fm1base::State>,
+    /// The notes played on this FM-1's own keys (its spyglass in Side by side).
+    played: Arc<Mutex<keys::Played>>,
+    /// This is the FM-1 picked: its notes also go to the app's (the main spyglass, Key Lights, the Keystation's).
+    picked: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Link {
@@ -394,6 +398,8 @@ struct Unit {
     link: Option<Link>,
     texture: Option<TextureHandle>,
     firmware_checked: bool,
+    /// Its own spyglass in Side by side (the notes from its link's `played`).
+    glass: glass::Glass,
 }
 
 struct App {
@@ -788,7 +794,7 @@ impl App {
                         s.sound = None;
                     }
                     self.firmware_checked = false;
-                    self.link = open(&port, self.shared.clone(), self.played.clone(), ctx.clone());
+                    self.link = open(&port, self.shared.clone(), self.played.clone(), ctx.clone(), true);
                     self.port = port;
                 }
             }
@@ -798,9 +804,9 @@ impl App {
                     continue;
                 }
                 let shared: Arc<Mutex<Shared>> = Arc::default();
-                if let Some(link) = open(port, shared.clone(), self.played.clone(), ctx.clone()) {
+                if let Some(link) = open(port, shared.clone(), self.played.clone(), ctx.clone(), false) {
                     eprintln!("another FM-1: {port}");
-                    self.others.push(Unit { port: port.clone(), shared, link: Some(link), texture: None, firmware_checked: false });
+                    self.others.push(Unit { port: port.clone(), shared, link: Some(link), texture: None, firmware_checked: false, glass: Default::default() });
                 }
             }
             *self.keys_out.lock().unwrap() = self.link.as_ref().map(|l| l.out.clone());
@@ -829,6 +835,11 @@ impl App {
         std::mem::swap(&mut self.texture, &mut u.texture);
         std::mem::swap(&mut self.firmware_checked, &mut u.firmware_checked);
         std::mem::swap(&mut self.port, &mut u.port);
+        for (l, on) in [(&self.link, true), (&u.link, false)] {
+            if let Some(l) = l {
+                l.picked.store(on, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         if u.link.is_none() {
             self.others.remove(i);                    // (the one that was selected had gone)
         }
@@ -2266,8 +2277,23 @@ fn fm1_ports(scanner: Option<&MidiOutput>) -> Vec<String> {
     usb
 }
 
+/// Side by side: where an FM-1's own spyglass goes in its cell `r`, beside or under its `screen` (never over it):
+/// the bigger of the two empty rooms, its centre and size; None when neither has room for a readable one.
+fn glass_room(r: Rect, screen: Rect) -> Option<(Pos2, f32)> {
+    const MIN: f32 = 120.0;
+    let below = (r.bottom() - screen.bottom() - 8.0).min(screen.width() * 0.75).min(360.0);
+    let beside = (r.right() - screen.right() - 8.0).min(screen.height() * 0.75).min(360.0);
+    if below >= beside && below >= MIN {
+        Some((Pos2::new(screen.center().x, screen.bottom() + 8.0 + below / 2.0), below))
+    } else if beside >= MIN {
+        Some((Pos2::new(screen.right() + 8.0 + beside / 2.0, screen.center().y), beside))
+    } else {
+        None
+    }
+}
+
 /// Opens the FM-1 on port `name`, both ways; its screen messages go into `shared`.
-fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>, ctx: egui::Context) -> Option<Link> {
+fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>, ctx: egui::Context, picked: bool) -> Option<Link> {
     let mut input = MidiInput::new(APP_NAME).ok()?;
     input.ignore(Ignore::None); // SysEx is the whole point
     let output = MidiOutput::new(APP_NAME).ok()?;
@@ -2279,6 +2305,11 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
     let fb: Arc<fm1base::State> = Arc::default();       // a new link: which mirror it speaks, found again
     let fb_in = fb.clone();
     let mut parser = keys::Parser::default();
+    let mut own_parser = keys::Parser::default();
+    let own: Arc<Mutex<keys::Played>> = Arc::default();     // this FM-1's notes alone
+    let own_in = own.clone();
+    let picked = Arc::new(std::sync::atomic::AtomicBool::new(picked));
+    let picked_in = picked.clone();
     {
         let mut s = shared.lock().unwrap();
         s.lights = None; // and its lights: the last firmware's are not this one's
@@ -2318,10 +2349,14 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
                 };
                 // Notes from the FM-1's own keys (KEY OUT on), for the spyglass, and for the Mellotron when it's on.
                 mellotron::feed(buffer);
-                let before = played.lock().unwrap().note_ons;
-                parser.feed(buffer, &mut played.lock().unwrap());
-                if played.lock().unwrap().note_ons != before {
+                // its own (its spyglass in Side by side); the app's too while it's the FM-1 picked
+                let before = own_in.lock().unwrap().note_ons;
+                own_parser.feed(buffer, &mut own_in.lock().unwrap());
+                if own_in.lock().unwrap().note_ons != before {
                     ctx.request_repaint();
+                }
+                if picked_in.load(std::sync::atomic::Ordering::Relaxed) {
+                    parser.feed(buffer, &mut played.lock().unwrap());
                 }
                 let mut s = shared.lock().unwrap();
                 // macOS can deliver several SysEx messages in one buffer: take them one by one.
@@ -2407,12 +2442,14 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
     let fb_h = fb.clone();
     let port_h = name.clone();
     std::thread::spawn(move || hellos(port_h, out, st, lo, base, v2_answers, fb_h));
-    Some(Link { name, _input: input, out: output, opened: Instant::now(), stop, lost, fb })
+    Some(Link { name, _input: input, out: output, opened: Instant::now(), stop, lost, fb, played: own, picked })
 }
 
 impl App {
     /// Every FM-1's screen at once, in a row (or a grid when there are many), the one picked framed in yellow. Click one
-    /// to work with it. The spyglass floats over them as usual.
+    /// to work with it. With the spyglass on (not floating), each FM-1 has its own, in the empty room beside or under
+    /// its screen (never over it): its own notes and sound; the one picked's also shows the Keystation and its waveform
+    /// (while the spyglass floats, the picked FM-1's is the floating one).
     fn side_by_side_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, area: Rect) {
         let units = self.units_in_order();
         let n = units.len().max(1);
@@ -2465,9 +2502,39 @@ impl App {
         if let Some(i) = pick {
             self.select(i);
         }
-        if self.glass_on && !self.glass_float {
-            self.spyglass(ui, ctx, area);
+        // (floating: the picked FM-1's is the floating one, so only the others get one here)
+        if self.glass_on {
+            for (k, (_, selected, other)) in units.iter().enumerate() {
+                if *selected && self.glass_float {
+                    continue;
+                }
+                let at = area.min + vec2((k % cols) as f32 * cell.x, (k / cols) as f32 * cell.y);
+                let r = Rect::from_min_size(at, cell).shrink(6.0);
+                let screen = fit(Rect::from_min_max(r.min + vec2(0.0, 34.0), r.max));
+                let Some((c, d)) = glass_room(r, screen) else { continue };
+                if *selected {
+                    let (hearing, wave, wave2) = hear(&self.sound_in, &self.glass);
+                    if self.glass.tick(&self.played.lock().unwrap()) || self.glass.busy() || wave.is_some() {
+                        ctx.request_repaint_after(Duration::from_millis(50));
+                    }
+                    let sound = self.glass_sound(&self.shared);
+                    self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+                } else if let Some(i) = other {
+                    let u = &mut self.others[*i];
+                    let Some(link) = &u.link else { continue };
+                    if u.glass.tick(&link.played.lock().unwrap()) || u.glass.busy() {
+                        ctx.request_repaint_after(Duration::from_millis(50));
+                    }
+                    let sound = u.shared.lock().unwrap().sound.clone().map(|s| format!("FM-1 \u{00B7} {s}"));
+                    u.glass.draw(ui.painter(), c, d, sound.as_deref(), false, None, None);
+                }
+            }
         }
+    }
+
+    /// The spyglass's top line: the Mellotron's or a tuning's when on, else the FM-1's sound; "+ Double" when on.
+    fn glass_sound(&self, shared: &Mutex<Shared>) -> Option<String> {
+        lookout::header(mellotron::label().or_else(lookout::label).or_else(|| shared.lock().unwrap().sound.clone().map(|s| format!("FM-1 \u{00B7} {s}"))).map(|s| if double::is_on() { format!("{s} + Double") } else { s }))
     }
 
     /// The spyglass over the screen area: the first time in the room beside the FM-1's (square,
@@ -2512,7 +2579,7 @@ impl App {
         if r.drag_stopped() || grip.drag_stopped() || (moved && !r.dragged()) {
             self.store();
         }
-        let sound = lookout::header(mellotron::label().or_else(lookout::label).or_else(|| self.shared.lock().unwrap().sound.clone().map(|s| format!("FM-1 \u{00B7} {s}"))).map(|s| if double::is_on() { format!("{s} + Double") } else { s }));
+        let sound = self.glass_sound(&self.shared);
         self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
         if ui.rect_contains_pointer(Rect::from_center_size(c, vec2(d, d))) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
@@ -3011,7 +3078,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: viewport
-            .with_title(APP_NAME)
+            .with_title(std::env::var("FM1_TITLE").unwrap_or_else(|_| APP_NAME.into()))
             .with_icon(app_icon())
             .with_inner_size([900.0, 960.0])
             .with_min_inner_size([300.0, 340.0])
