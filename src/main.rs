@@ -2277,6 +2277,27 @@ fn fm1_ports(scanner: Option<&MidiOutput>) -> Vec<String> {
     usb
 }
 
+/// Side by side: an FM-1's screen in its cell `r` (under its name), and its own spyglass when `glass`: the screen moves
+/// to the top (or the left) of the cell so all the spare room is in one place for the spyglass, never over the screen;
+/// centred as before when there's no spyglass or no room for one.
+fn side_layout(r: Rect, glass: bool) -> (Rect, Option<(Pos2, f32)>) {
+    let room = Rect::from_min_max(r.min + vec2(0.0, 34.0), r.max);
+    let centred = fit(room);
+    if !glass {
+        return (centred, None);
+    }
+    let s = centred.width();
+    let moved = if room.height() - s >= room.width() - s {
+        Rect::from_min_size(Pos2::new(centred.left(), room.top()), vec2(s, s))
+    } else {
+        Rect::from_min_size(Pos2::new(room.left(), centred.top()), vec2(s, s))
+    };
+    match glass_room(r, moved) {
+        Some(g) => (moved, Some(g)),
+        None => (centred, None),
+    }
+}
+
 /// Side by side: where an FM-1's own spyglass goes in its cell `r`, beside or under its `screen` (never over it):
 /// the bigger of the two empty rooms, its centre and size; None when neither has room for a readable one.
 fn glass_room(r: Rect, screen: Rect) -> Option<(Pos2, f32)> {
@@ -2473,8 +2494,9 @@ impl App {
                 None => (self.shared.clone(), self.texture.clone()),
             };
             let name = Self::unit_name(k + 1, &shared, port);
-            let screen = fit(Rect::from_min_max(r.min + vec2(0.0, 34.0), r.max));
-            let label = Rect::from_min_size(Pos2::new(r.left(), screen.top() - 34.0), vec2(r.width(), 30.0));   // right above it
+            let own_glass = self.glass_on && !(*selected && self.glass_float);
+            let (screen, _) = side_layout(r, own_glass);
+            let label = Rect::from_min_size(Pos2::new(screen.left(), screen.top() - 34.0), vec2(screen.width(), 30.0));   // right above it
             let p = ui.painter();
             p.text(label.center(), Align2::CENTER_CENTER, &name, FontId::proportional(22.0),
                 if *selected { Color32::from_rgb(255, 210, 31) } else { Color32::from_gray(200) });
@@ -2510,8 +2532,7 @@ impl App {
                 }
                 let at = area.min + vec2((k % cols) as f32 * cell.x, (k / cols) as f32 * cell.y);
                 let r = Rect::from_min_size(at, cell).shrink(6.0);
-                let screen = fit(Rect::from_min_max(r.min + vec2(0.0, 34.0), r.max));
-                let Some((c, d)) = glass_room(r, screen) else { continue };
+                let Some((c, d)) = side_layout(r, true).1 else { continue };
                 if *selected {
                     let (hearing, wave, wave2) = hear(&self.sound_in, &self.glass);
                     if self.glass.tick(&self.played.lock().unwrap()) || self.glass.busy() || wave.is_some() {
