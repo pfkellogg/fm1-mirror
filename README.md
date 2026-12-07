@@ -47,6 +47,7 @@ Linux and Android, and iPhone and iPad are coming.
 Click **Speak** (or press **V**) and the app reads the FM-1's screen out loud. The whole screen is read once,
 then only what changes: turn to a new sound and you hear its name, nothing else. Press **R** to hear the whole
 screen again. With VoiceOver on, it speaks through VoiceOver, in your own voice and speed.
+The very first time on a Mac it takes about a minute to get ready (it says so); after that it reads in a moment.
 
 On a Mac the words are found by the Mac's own text recognition, on your computer: nothing is sent anywhere.
 Firmwares that send their sound's name (like BIG SCREEN CLASSICAL) have it said the moment it changes. On

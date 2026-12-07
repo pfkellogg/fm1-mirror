@@ -41,13 +41,15 @@ pub struct Speaker {
     read_all: bool,
     /// when the screen was last painted, as last seen
     seen_paint: Option<Instant>,
+    /// "getting ready" said (the Mac's first reading can take a minute while it prepares its text reader)
+    told_wait: bool,
 }
 
 impl Default for Speaker {
     fn default() -> Self {
         let (tx, rx) = channel();
         Speaker { on: false, lines: vec![], seen: vec![], said: vec![], named_at: None, full_at: None, missing: vec![], sound: None, reading: false, last_read: None,
-                  dirty: true, tx, rx, read_all: false, seen_paint: None }
+                  dirty: true, tx, rx, read_all: false, seen_paint: None, told_wait: false }
     }
 }
 
@@ -107,6 +109,10 @@ impl Speaker {
         while let Ok(lines) = self.rx.try_recv() {
             self.reading = false;
             self.heard(lines);
+        }
+        if self.reading && !self.told_wait && self.last_read.is_some_and(|t| t.elapsed() >= Duration::from_secs(4)) {
+            self.told_wait = true; // once: the very first reading on this Mac is slow, later ones take a moment
+            say("Getting ready to read the screen. The first time takes about a minute.");
         }
         if self.reading || !self.dirty || !can_read() {
             if !can_read() && self.read_all {
@@ -391,9 +397,19 @@ pub fn say(text: &str) {
     }
     #[cfg(target_os = "macos")]
     if voiceover_announce(text) {
+        if std::env::var("FM1_SPEAK_LOG").is_ok_and(|v| v == "1") {
+            eprintln!("speak: (VoiceOver)");
+        }
         return;
     }
     crate::shuttle::say(text);
+}
+
+/// macOS can go on saying VoiceOver is on after VoiceOver has quit: then nothing would be heard. Checks it's running.
+#[cfg(target_os = "macos")]
+fn voiceover_running() -> bool {
+    std::process::Command::new("/usr/bin/pgrep").args(["-x", "VoiceOver"]).output()
+        .is_ok_and(|o| o.status.success())
 }
 
 #[cfg(target_os = "macos")]
@@ -404,7 +420,7 @@ fn voiceover_announce(text: &str) -> bool {
                         NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey, NSApplication, NSWorkspace};
     use objc2_foundation::{NSDictionary, NSNumber, NSString};
     let Some(mtm) = MainThreadMarker::new() else { return false };
-    if !NSWorkspace::sharedWorkspace().isVoiceOverEnabled() {
+    if !NSWorkspace::sharedWorkspace().isVoiceOverEnabled() || !voiceover_running() {
         return false;
     }
     let app = NSApplication::sharedApplication(mtm);
