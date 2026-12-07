@@ -50,8 +50,11 @@ screen again. With VoiceOver on, it speaks through VoiceOver, in your own voice 
 The very first time on a Mac it takes about a minute to get ready (it says so); after that it reads in a moment.
 
 On a Mac the words are found by the Mac's own text recognition, on your computer: nothing is sent anywhere.
-Firmwares that send their sound's name (like BIG SCREEN CLASSICAL) have it said the moment it changes. On
-Windows and Linux, for now, only those sound names are spoken.
+Firmwares that send their sound's name (like BIG SCREEN CLASSICAL) have it said the moment it changes.
+On Windows (from 1.3.50) the words are found by Windows' own text recognition, and with Narrator, NVDA or JAWS running
+it speaks through your screen reader; otherwise in Windows' voice. On Linux it reads the screen with Tesseract when
+it's installed (`sudo apt install tesseract-ocr`), through Orca when it's running, else `spd-say`; without Tesseract,
+only the sound names are spoken.
 
 ### The Lookout (new in 1.3.40)
 
