@@ -498,6 +498,8 @@ struct App {
     tour: Option<tour::Tour>,
     /// Speak the screen (speak.rs): the FM-1's screen read out loud, for blind and low-vision players. Keys V, R.
     speaker: speak::Speaker,
+    /// Speak was on when the app last closed: it starts on again.
+    speak_saved: bool,
     /// Learn asked for before the FM-1 said which firmware it runs: started once it does (or after 10 s).
     tour_wanted: Option<Instant>,
     /// The tour's caption (its step, its words), shown in the bottom bar's room; Stop clicked there.
@@ -650,6 +652,7 @@ impl App {
             listen: listen::Listen::default(),
             tour: None,
             speaker: speak::Speaker::default(),
+            speak_saved: saved["speak"].as_bool().unwrap_or(false),
             tour_wanted: None,
             tour_caption: None,
             tour_stop: false,
@@ -725,7 +728,7 @@ impl App {
     fn store(&self) {
         let Some(path) = settings_path() else { return };
         let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on && !self.lights_auto, "flavor": lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed), "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
+        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on && !self.lights_auto, "flavor": lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed), "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "speak": self.speaker.on, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
         #[cfg(feature = "debugger")]
         {
             s["debugger_dark"] = json!(debugui::is_dark());
@@ -2200,6 +2203,7 @@ impl App {
                 .on_hover_text("Speak the screen: the words on the FM-1's screen read out loud as they change (through VoiceOver when it's on). For blind and low-vision players. Key: V. R reads the whole screen again")
                 .clicked() {
                 self.speaker.toggle();
+                self.store();
             }
             if ui.selectable_label(self.tour.is_some(), if self.tour.is_some() { "Stop tour" } else { "Learn" })
                 .on_hover_text("Learn this firmware: a spoken tour of the firmware on your FM-1, about three minutes. It opens each page for you (nothing is recorded, saved or cleared). Key: L")
@@ -2805,12 +2809,18 @@ impl eframe::App for App {
             )
         });
         let (speak_key, again_key) = ctx.input(|i| (i.key_pressed(egui::Key::V), i.key_pressed(egui::Key::R)));
-        // FM1_SPEAK=1: Speak the screen on from the start
-        static SPEAK_AT_START: std::sync::Once = std::sync::Once::new();
-        let mut speak_at_start = false;
-        SPEAK_AT_START.call_once(|| speak_at_start = std::env::var("FM1_SPEAK").is_ok_and(|v| v == "1"));
+        // Speak the screen on from the start: it was on when the app closed, or FM1_SPEAK=1
+        let speak_at_start = std::mem::take(&mut self.speak_saved) || {
+            static SPEAK_AT_START: std::sync::Once = std::sync::Once::new();
+            let mut on = false;
+            SPEAK_AT_START.call_once(|| on = std::env::var("FM1_SPEAK").is_ok_and(|v| v == "1"));
+            on
+        };
         if speak_key || (speak_at_start && !self.speaker.on) {
             self.speaker.toggle();
+            if speak_key {
+                self.store();
+            }
         }
         if again_key && self.speaker.on {
             self.speaker.again();
