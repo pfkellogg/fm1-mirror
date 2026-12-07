@@ -118,7 +118,7 @@ impl Speaker {
             if !can_read() && self.read_all {
                 self.read_all = false;
                 let s = self.sound.clone().unwrap_or_default();
-                say(&if s.is_empty() { "Reading the screen needs a Mac for now.".into() } else { spoken(&s) });
+                say(&if s.is_empty() { if cfg!(target_os = "linux") { "Reading the screen needs Tesseract: install tesseract-ocr.".into() } else { "This computer can't read the screen.".into() } } else { spoken(&s) });
             }
             return self.reading;
         }
@@ -265,13 +265,15 @@ fn spoken(s: &str) -> String {
         .join(" ")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn can_read() -> bool {
     true
 }
-#[cfg(not(target_os = "macos"))]
+/// Linux: the screen is read with Tesseract (free) when it's installed (`sudo apt install tesseract-ocr`).
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn can_read() -> bool {
-    false
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAS.get_or_init(|| std::process::Command::new("tesseract").arg("--version").output().is_ok_and(|o| o.status.success()))
 }
 
 /// The words on the screen, line by line from the top. (Mac: Vision.)
@@ -322,9 +324,53 @@ fn read_image(path: &std::path::Path) -> Option<Vec<String>> {
     Some(lines(found))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn read(_px: &[u16], _size: usize) -> Option<Vec<String>> {
-    None
+/// The words on the screen, line by line from the top. (Windows: its own text recognition, Windows.Media.Ocr.)
+#[cfg(target_os = "windows")]
+fn read(px: &[u16], size: usize) -> Option<Vec<String>> {
+    use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::DataWriter;
+    // this thread speaks to Windows Runtime objects
+    let _ = unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) };
+    let k = 4;
+    let w = size * k;
+    let mut bgra = Vec::with_capacity(w * w * 4);
+    for y in 0..w {
+        for x in 0..w {
+            let [r, g, b] = crate::screen::rgb(px[(y / k) * size + x / k]);
+            bgra.extend_from_slice(&[b, g, r, 255]);
+        }
+    }
+    let go = || -> windows::core::Result<Vec<(f64, f64, String)>> {
+        let dw = DataWriter::new()?;
+        dw.WriteBytes(&bgra)?;
+        let buf = dw.DetachBuffer()?;
+        let bmp = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&buf, BitmapPixelFormat::Bgra8, w as i32, w as i32,
+                                                                BitmapAlphaMode::Premultiplied)?;
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
+        let res = engine.RecognizeAsync(&bmp)?.get()?;
+        let mut found = Vec::new();
+        for line in res.Lines()? {
+            let text = latin(&line.Text()?.to_string());
+            let first = line.Words()?.GetAt(0)?.BoundingRect()?;
+            found.push((first.Y as f64 / w as f64, first.X as f64 / w as f64, text));
+        }
+        Ok(found)
+    };
+    go().ok().map(lines)
+}
+
+/// The words on the screen, line by line from the top. (Linux: Tesseract, when it's installed.)
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn read(px: &[u16], size: usize) -> Option<Vec<String>> {
+    let path = std::env::temp_dir().join(format!("fm1-speak-{}.bmp", std::process::id()));
+    std::fs::write(&path, bmp(px, size, 4)).ok()?;
+    let out = std::process::Command::new("tesseract").arg(&path).arg("stdout").args(["--psm", "6", "-l", "eng"])
+        .output();
+    let _ = std::fs::remove_file(&path);
+    let text = String::from_utf8_lossy(&out.ok()?.stdout).to_string();
+    Some(text.lines().map(|l| latin(l.trim()))
+        .filter(|l| l.chars().filter(|c| c.is_alphanumeric()).count() >= 2).collect())
 }
 
 /// Look-alike letters (Cyrillic, Greek) as the Latin ones the FM-1 shows: "ВРМ" -> "BPM".
@@ -402,7 +448,52 @@ pub fn say(text: &str) {
         }
         return;
     }
+    #[cfg(not(target_os = "macos"))]
+    if screen_reader_on() {
+        // Narrator, NVDA, JAWS (Windows) or Orca (Linux): the app's live region (see `live_region`) says it
+        let mut l = LIVE.lock().unwrap();
+        l.0 += 1;
+        l.1 = text.to_string();
+        if std::env::var("FM1_SPEAK_LOG").is_ok_and(|v| v == "1") {
+            eprintln!("speak: (screen reader)");
+        }
+        return;
+    }
     crate::shuttle::say(text);
+}
+
+/// What the screen reader is to say next, and how many times something has been given it.
+static LIVE: std::sync::Mutex<(u64, String)> = std::sync::Mutex::new((0, String::new()));
+
+/// Each frame: an invisible "live region" in the app's accessibility tree holding the last thing said, so that the
+/// screen reader running (Narrator, NVDA, JAWS, Orca) reads it out in its own voice, as soon as it changes.
+pub fn live_region(ctx: &eframe::egui::Context) {
+    let (n, text) = LIVE.lock().unwrap().clone();
+    if n == 0 {
+        return;
+    }
+    // the same words said twice still have to change: a space after every other one
+    let value = if n % 2 == 0 { format!("{text} ") } else { text };
+    ctx.accesskit_node_builder(eframe::egui::Id::new("fm1-speak-live"), |node| {
+        node.set_role(eframe::egui::accesskit::Role::Status);
+        node.set_live(eframe::egui::accesskit::Live::Assertive);
+        node.set_label(value.clone());
+        node.set_value(value);
+    });
+}
+
+/// Is a screen reader running? Windows: the system's screen reader flag (Narrator, NVDA and JAWS set it).
+#[cfg(target_os = "windows")]
+fn screen_reader_on() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut on: i32 = 0;
+    unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, Some(&mut on as *mut i32 as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }
+        .is_ok() && on != 0
+}
+/// Linux: Orca running.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn screen_reader_on() -> bool {
+    std::process::Command::new("pgrep").args(["-x", "orca"]).output().is_ok_and(|o| o.status.success())
 }
 
 /// macOS can go on saying VoiceOver is on after VoiceOver has quit: then nothing would be heard. Checks it's running.

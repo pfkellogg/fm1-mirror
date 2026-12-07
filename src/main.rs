@@ -960,6 +960,7 @@ impl App {
     /// Learn this firmware: start the tour for the firmware on the FM-1 (the Learn button, or L), or stop it.
     /// Speak the screen: hands the screen and the sound's name to the speaker each frame.
     fn speak_frame(&mut self, ctx: &egui::Context) {
+        speak::live_region(ctx); // what's said, for Windows' and Linux's screen readers ("off" too)
         if !self.speaker.on {
             return;
         }
