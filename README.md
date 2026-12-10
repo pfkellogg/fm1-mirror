@@ -57,6 +57,20 @@ it speaks through your screen reader; otherwise in Windows' voice. On Linux it r
 it's installed (`sudo apt install tesseract-ocr`), through Orca when it's running, else `spd-say`; without Tesseract,
 only the sound names are spoken.
 
+### Birds of the World (new in 1.3.52)
+
+For the free [BIG SCREEN BIRDS OF THE WORLD](https://aikellogg.com/birds/) firmware (27 of the world's most beautiful
+bird songs, traced from real recordings; [source](https://github.com/pfkellogg/fm1-birds)). With a Birds FM-1 plugged in:
+
+- **Get bird pack** (in the bar, or **Sound › Get sounds… › Birds of the World**, about 6 MB): each bird's real
+  recording, its photo and its names. All from Wikimedia Commons (public domain, CC0, CC BY or CC BY-SA); who made each
+  one is in the pack's `CREDITS.md`.
+- **REAL:** press **SEL** on the FM-1 and this computer plays the bird's real recording, the very stretch the FM-1's
+  whistles were traced from, so you hear the difference.
+- **The spyglass shows the bird** on the FM-1's screen: its photo, its rank and its English and Spanish names.
+- **Upload bird song…:** pick any recording of a bird; it's traced into whistles and sent to the FM-1, which keeps it as
+  **YOUR BIRD** (OCT+ after #27). SEL then plays your own recording.
+
 ### The Lookout (new in 1.3.40)
 
 **Nobody waits.** Open the app with nothing plugged in and it plays at once:

@@ -9,6 +9,7 @@
 //! what's played (keys.rs, glass.rs), as in FM-1 Big Screen + Spyglass on Android.
 
 mod bigscreen2;
+mod birds;
 mod chord;
 mod debug;
 #[cfg(feature = "debugger")]
@@ -1045,7 +1046,7 @@ impl App {
                 tour::Cmd::Say(_) => {}
                 tour::Cmd::Press(id, down) => {
                     if let Some(l) = &self.link {
-                        l.send_remote(&knobs::press(id, down), |p| p.press(id, down));
+                        { if down && id >= 14 { birds::key(id - 14) } l.send_remote(&knobs::press(id, down), |p| p.press(id, down)); }
                     }
                 }
                 tour::Cmd::Turn(k, n) => {
@@ -1634,6 +1635,23 @@ impl App {
                         self.store();
                     }
                 }
+                // BIG SCREEN BIRDS OF THE WORLD (birds.rs): the real recordings, photos and names
+                ui.separator();
+                ui.label(egui::RichText::new("Birds of the World").strong());
+                ui.label("For the BIG SCREEN BIRDS OF THE WORLD firmware: each bird's real recording (SEL on the FM-1 plays it here, so you hear the difference), and its photo and names in the spyglass. From Wikimedia Commons; who made each one is in CREDITS.md.");
+                ui.horizontal(|ui| {
+                    if birds::pack_installed() {
+                        if ui.button("Remove the bird pack").clicked() {
+                            birds::remove_pack();
+                        }
+                    } else if ui.button("Download the bird pack (about 7 MB)").clicked() {
+                        birds::get_pack(ctx.clone());
+                    }
+                    let st = birds::status().lock().unwrap().clone();
+                    if !st.is_empty() {
+                        ui.label(st);
+                    }
+                });
                 if let Some(n) = &note {
                     ui.add_space(8.0);
                     ui.label(n);
@@ -1928,7 +1946,7 @@ impl App {
     /// Presses (or lets go of) an FM-1 button or key, the way the Lights strip does.
     fn send_press(&self, id: u8, down: bool) {
         for l in self.targets() {
-            l.send_remote(&knobs::press(id, down), |p| p.press(id, down));
+            { if down && id >= 14 { birds::key(id - 14) } l.send_remote(&knobs::press(id, down), |p| p.press(id, down)); }
         }
     }
 
@@ -2205,6 +2223,23 @@ impl App {
                 self.speaker.toggle();
                 self.store();
             }
+            birds::set_active(self.port.contains("BIRDS"));
+            if self.port.contains("BIRDS") && !birds::pack_installed() {   // the real recordings + photos aren't here yet
+                if ui.button("Get bird pack").on_hover_text("BIG SCREEN BIRDS OF THE WORLD: each bird's real recording (SEL on the FM-1 plays it here), its photo and names for the spyglass. About 7 MB, from Wikimedia Commons, credited in CREDITS.md").clicked() {
+                    birds::get_pack(ctx.clone());
+                }
+            }
+            if self.port.contains("BIRDS") {          // BIG SCREEN BIRDS OF THE WORLD: your own bird song onto the FM-1
+                if ui.button("Upload bird song…").on_hover_text("Choose a recording of a bird: it's traced into whistles and sent to the FM-1, which keeps it as YOUR BIRD (OCT+ after #27). SEL on the FM-1 plays your real recording here").clicked() {
+                    if let Some(l) = &self.link {
+                        birds::upload(l.out.clone());
+                    }
+                }
+                let st = birds::status().lock().unwrap().clone();
+                if !st.is_empty() {
+                    ui.label(st);
+                }
+            }
             if ui.selectable_label(self.tour.is_some(), if self.tour.is_some() { "Stop tour" } else { "Learn" })
                 .on_hover_text("Learn this firmware: a spoken tour of the firmware on your FM-1, about three minutes. It opens each page for you (nothing is recorded, saved or cleared). Key: L")
                 .clicked() {
@@ -2433,6 +2468,21 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
                         ctx.request_repaint();
                     }
                 }
+                if let Some(b) = birds::shown_msg(m) {     // BIG SCREEN BIRDS OF THE WORLD: the bird on show, for the spyglass
+                    birds::set_shown(b);
+                    ctx.request_repaint();
+                }
+                if let Some(n) = birds::real(m) {          // BIG SCREEN BIRDS OF THE WORLD: SEL's REAL
+                    birds::play_real(n);
+                }
+                if let Some(st) = birds::reply(m) {
+                    *birds::status().lock().unwrap() = match st {
+                        0 => "Saved on the FM-1: YOUR BIRD (OCT+ after #27)".into(),
+                        1 => "It didn't arrive whole: upload it again".into(),
+                        _ => "The FM-1 couldn't save it".into(),
+                    };
+                    ctx.request_repaint();
+                }
                 if let Some(name) = screen::sound(m) {
                     if s.sound.as_deref() != Some(name.as_str()) {
                         *rich::FM1_SOUND.lock().unwrap() = name.clone();   // Rich "Auto" follows it
@@ -2569,7 +2619,9 @@ impl App {
                         ctx.request_repaint_after(Duration::from_millis(50));
                     }
                     let sound = self.glass_sound(&self.shared);
-                    self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+                    if !birds::draw_glass(ctx, ui.painter(), c, d) {
+                        self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+                    }
                 } else if let Some(i) = other {
                     let u = &mut self.others[*i];
                     let Some(link) = &u.link else { continue };
@@ -2631,7 +2683,9 @@ impl App {
             self.store();
         }
         let sound = self.glass_sound(&self.shared);
-        self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        if !birds::draw_glass(ctx, ui.painter(), c, d) {   // Birds: the bird on show instead of the note
+            self.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        }
         if ui.rect_contains_pointer(Rect::from_center_size(c, vec2(d, d))) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
         }
@@ -2720,7 +2774,9 @@ fn float_ui(ctx: &egui::Context, float: &Mutex<Float>, played: &Mutex<keys::Play
             ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
         }
         let (hearing, wave, wave2) = hear(sound_in, &f.glass);
-        f.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        if !birds::draw_glass(ctx, ui.painter(), c, d) {
+            f.glass.draw(ui.painter(), c, d, sound.as_deref(), hearing, wave.as_deref(), wave2.as_deref());
+        }
         if ui.rect_contains_pointer(area) || grip.dragged() {
             glass::draw_grip(ui.painter(), grip_at, grip.hovered() || grip.dragged());
         }
@@ -2940,7 +2996,7 @@ impl eframe::App for App {
                 .frame(egui::Frame::new().fill(Color32::from_gray(12)).inner_margin(egui::Margin::same(6)))
                 .show(ctx, |ui| knobs::lights_ui(ui, l, knobs::played_keys(&played), seen, held, &mut |id, down| {
                     for lk in &links {
-                        lk.send_remote(&knobs::press(id, down), |p| p.press(id, down));
+                        { if down && id >= 14 { birds::key(id - 14) } lk.send_remote(&knobs::press(id, down), |p| p.press(id, down)); }
                     }
                 }));
         }
