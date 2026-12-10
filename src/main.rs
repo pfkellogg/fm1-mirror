@@ -232,6 +232,10 @@ struct Shared {
     /// When this link's screen first came: a screen with no Key Lights a few seconds later is the older, screen-only
     /// Big Screen (stale: its new version has Big Knobs and Key Lights).
     screen_since: Option<Instant>,
+    /// Our Big Screen builds that dim the FM-1's screen: its level (4..16) from F0 7D 'F' 'S' 0B level F7, when it answered.
+    fs_bright: Option<u8>,
+    /// How often, and when last, the app asked that build for its brightness (it stops after a few unanswered).
+    fs_bright_asked: (u8, Option<Instant>),
 }
 
 /// The FM-1's MIDI ports (USB or Bluetooth), open both ways.
@@ -420,6 +424,16 @@ struct App {
     scanner: Option<MidiOutput>,
     looked: Option<Instant>,
     look: Look,
+    /// The FM-1's own screen brightness (4..16 of 16), for firmwares whose mirror can dim it (fm1-base op 6).
+    screen_bright: u8,
+    /// "Match the FM-1": this window's FM-1 screen dimmed as the FM-1's own is.
+    match_fm1: bool,
+    /// The FM-1 screen's tint here: white, or dimmed to match the FM-1 ("Match the FM-1").
+    dim_tint: Color32,
+    /// This FM-1 can dim its own screen (dim_sync): the Screen menu and the level row show.
+    dimmable: bool,
+    /// Where the level row is while it shows: the mouse moving over it keeps it (the bar stays away).
+    dim_row_at: Option<Rect>,
     full_screen: bool,
     texture: Option<TextureHandle>,
     last_move: Instant,
@@ -611,6 +625,11 @@ impl App {
             scanner: MidiOutput::new(APP_NAME).ok(),
             looked: None,
             look: Look::ALL.into_iter().find(|l| saved["look"] == l.key()).unwrap_or(Look::Color),
+            screen_bright: saved["screen_bright"].as_u64().map_or(16, |v| (v as u8).clamp(1, 16)),
+            match_fm1: saved["match_fm1"].as_bool().unwrap_or(false),
+            dim_tint: Color32::WHITE,
+            dimmable: false,
+            dim_row_at: None,
             full_screen: false,
             texture: None,
             last_move: Instant::now(),
@@ -726,10 +745,101 @@ impl App {
         app
     }
 
+    /// The FM-1's own screen, dimmed, every frame: fm1-base firmwares whose mirror has op 6 (built with backlight = true),
+    /// and our own Big Screen builds that answer F0 7D 'F' 'S' 0B (fm1bs_panel.c FM1BS_DIM): asked, then kept at
+    /// screen_bright (again after a restart); and this window's tint for "Match the FM-1".
+    fn dim_sync(&mut self, ctx: &egui::Context) {
+        let fb = self.link.as_ref().map(|l| l.fb.clone()).filter(|fb| fb.can_dim());
+        let ours = self.link.as_ref().is_some_and(|l| !l.fb.is_active()) && {
+            let mut s = self.shared.lock().unwrap();
+            if s.fs_bright.is_none() && s.screen_since.is_some() && s.fs_bright_asked.0 < 5
+                && s.fs_bright_asked.1.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+                s.fs_bright_asked = (s.fs_bright_asked.0 + 1, Some(Instant::now()));
+                if let Some(l) = &self.link {
+                    let _ = l.out.lock().unwrap().send(&[0xF0, 0x7D, b'F', b'S', 0x0B, 0, 0xF7]);   // only asks
+                }
+                ctx.request_repaint_after(Duration::from_secs(2));
+            }
+            s.fs_bright.is_some()
+        };
+        if let Some(fb) = &fb {
+            fb.brightness(self.screen_bright);
+        } else if let (true, Some(l)) = (ours, &self.link) {
+            let mut s = self.shared.lock().unwrap();
+            if s.fs_bright != Some(self.screen_bright) {
+                let _ = l.out.lock().unwrap().send(&[0xF0, 0x7D, b'F', b'S', 0x0B, self.screen_bright, 0xF7]);
+                s.fs_bright = Some(self.screen_bright);   // (its answer says it again)
+            }
+        }
+        self.dimmable = fb.is_some() || ours;
+        self.dim_tint = if self.dimmable && self.match_fm1 { screen_tint(self.screen_bright) } else { Color32::WHITE };
+    }
+
+    /// The FM-1 screen's brightness as a wide slider with four stops (25, 50, 75, 100%), in the hidden bar's dark room
+    /// (nothing moves). Click anywhere on it or drag; the arrow keys step it while it has focus.
+    fn dim_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            // at the right end: the app's own buttons (the bar), which the mouse no longer brings up here
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let b = egui::Button::new(egui::RichText::new("Buttons").size(22.0).color(Color32::WHITE)).fill(Color32::from_gray(60));
+                if ui.add_sized([120.0, 50.0], b).on_hover_text("The app's buttons and menus (they hide again after a few seconds)").clicked() {
+                    self.last_move = Instant::now();
+                    ui.ctx().request_repaint();
+                }
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.dim_slider(ui));
+            });
+        });
+    }
+
+    fn dim_slider(&mut self, ui: &mut egui::Ui) {
+        {
+            ui.label(egui::RichText::new("FM-1 screen").size(24.0).color(Color32::from_gray(200)));
+            ui.add_space(16.0);
+            let w = (ui.available_width() - 30.0).clamp(160.0, 600.0);
+            let st = ui.spacing_mut();
+            st.slider_width = w;
+            st.slider_rail_height = 14.0;
+            st.interact_size.y = 48.0;
+            let v = ui.visuals_mut();
+            v.selection.bg_fill = Color32::from_rgb(255, 210, 31);        // the filled part of the rail: yellow
+            v.widgets.inactive.bg_fill = Color32::from_gray(200);         // the handle, big and light
+            v.widgets.hovered.bg_fill = Color32::WHITE;
+            v.widgets.active.bg_fill = Color32::WHITE;
+            v.override_text_color = Some(Color32::WHITE);
+            ui.style_mut().override_text_style = Some(egui::TextStyle::Heading);
+            // the four stops, each half the light of the next (the FM-1 dims its picture: any level works)
+            let mut at = SCREEN_STOPS.iter().position(|&v| v >= self.screen_bright).unwrap_or(3) as f64;
+            let r = ui.add(egui::Slider::new(&mut at, 0.0..=3.0).step_by(1.0).show_value(false)
+                .handle_shape(egui::style::HandleShape::Circle).trailing_fill(true));
+            let at = (at.round() as usize).min(3);
+            // just four settings: a notch at each, its percentage under it (egui's rail runs between the handle's
+            // centres at the two ends: the widget's width less the handle's radius, height / 2.5, each side)
+            let rail = r.rect.x_range().shrink(r.rect.height() / 2.5);
+            let p = ui.painter();
+            for (i, v) in SCREEN_STOPS.iter().enumerate() {
+                let x = rail.min + rail.span() * i as f32 / 3.0;
+                let here = i == at;
+                if !here {                                   // (the handle sits on the one in use)
+                    p.circle_filled(egui::pos2(x, r.rect.center().y), 9.0, if i < at { Color32::from_rgb(255, 210, 31) } else { Color32::from_gray(200) });
+                    p.circle_stroke(egui::pos2(x, r.rect.center().y), 9.0, egui::Stroke::new(2.0_f32, Color32::BLACK));
+                }
+                p.text(egui::pos2(x, r.rect.bottom() + 4.0), Align2::CENTER_TOP, format!("{}%", *v as u32 * 100 / 16), FontId::proportional(20.0),
+                    if here { Color32::from_rgb(255, 210, 31) } else { Color32::from_gray(170) });
+            }
+            let level = SCREEN_STOPS[at];
+            if level != self.screen_bright {
+                self.screen_bright = level;
+                ui.ctx().request_repaint();          // the next frame sends it (dim_sync)
+                self.store();                        // (four settings: saving each is cheap)
+            }
+        }
+    }
+
     fn store(&self) {
         let Some(path) = settings_path() else { return };
         let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let mut s = json!({ "look": self.look.key(), "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on && !self.lights_auto, "flavor": lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed), "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "speak": self.speaker.on, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
+        let mut s = json!({ "look": self.look.key(), "screen_bright": self.screen_bright, "match_fm1": self.match_fm1, "keys": self.keys_choice, "keys_channel": self.keys_channel, "spyglass": self.glass_on, "mirror": self.mirror_on, "smooth": self.smooth_on, "spyglass_float": self.glass_float, "mellotron": self.mellotron_sound, "fm1_with_mellotron": self.fm1_with_mellotron, "sweeten": self.sweeten, "knobs": self.knobs_on, "lights": self.lights_on && !self.lights_auto, "flavor": lookout::TUNING.load(std::sync::atomic::Ordering::Relaxed), "rich_pick": *rich::PICK.lock().unwrap(), "last_firmware": self.last_firmware, "side_by_side": self.side_by_side, "fm1_port": self.port, "locked": self.locked, "voice": self.sh_speak, "speak": self.speaker.on, "double_sliders": [double::DELAY.load(std::sync::atomic::Ordering::Relaxed), double::DRIFT.load(std::sync::atomic::Ordering::Relaxed), double::LEVEL.load(std::sync::atomic::Ordering::Relaxed), double::WIDTH.load(std::sync::atomic::Ordering::Relaxed)] });
         #[cfg(feature = "debugger")]
         {
             s["debugger_dark"] = json!(debugui::is_dark());
@@ -2268,6 +2378,23 @@ impl App {
                 self.repaint_all(); // repaint in the new look
                 self.store();
             }
+            // the FM-1's own screen, dimmed (dim_sync): its level and "Match the FM-1"
+            if self.dimmable {
+                let name = |v: u8| format!("Screen: {}%", v as u32 * 100 / 16);
+                let before = (self.screen_bright, self.match_fm1);
+                Self::fit(ui, Self::combo_w(ui, 120.0));
+                egui::ComboBox::from_id_salt("screen_bright").selected_text(name(self.screen_bright)).width(120.0).show_ui(ui, |ui| {
+                    for v in SCREEN_STOPS.iter().rev().copied() {
+                        ui.selectable_value(&mut self.screen_bright, v, name(v));
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut self.match_fm1, "Match the FM-1").on_hover_text("This window's FM-1 screen dimmed the same, so the two look alike");
+                }).response.on_hover_text("The FM-1's own screen: dimmer for a dark stage or to rest it (a still page left bright can stay faintly on an LCD). Kept here and set again when the FM-1 restarts");
+                if (self.screen_bright, self.match_fm1) != before {
+                    ui.ctx().request_repaint();
+                    self.store();
+                }
+            }
             let w = Self::width_for(ui, &["Leave full screen", "Full screen"]);
             Self::fit(ui, w);
             if ui.add_sized([w, h], egui::Button::new(if self.full_screen { "Leave full screen" } else { "Full screen" })).clicked() {
@@ -2400,6 +2527,8 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
         let mut s = shared.lock().unwrap();
         s.lights = None; // and its lights: the last firmware's are not this one's
         s.screen_since = None;
+        s.fs_bright = None;
+        s.fs_bright_asked = (0, None);
     }
     let base: Arc<std::sync::atomic::AtomicBool> = Arc::default();
     let base_in = base.clone();
@@ -2460,6 +2589,10 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
                 }
                 if let Some(info) = screen::firmware_info(m) {
                     s.firmware = Some(info);
+                    ctx.request_repaint();
+                }
+                if m.len() == 7 && m[..5] == [0xF0, 0x7D, b'F', b'S', 0x0B] && m[6] == 0xF7 && (4..=16).contains(&m[5]) {
+                    s.fs_bright = Some(m[5]);     // our build dims the FM-1's screen (fm1bs_panel.c FM1BS_DIM)
                     ctx.request_repaint();
                 }
                 if let Some(l) = knobs::lights(m) {
@@ -2582,7 +2715,7 @@ impl App {
                 if *selected { Color32::from_rgb(255, 210, 31) } else { Color32::from_gray(200) });
             match &tex {
                 Some(t) if self.mirror_on => {
-                    p.image(t.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                    p.image(t.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), self.dim_tint);
                 }
                 _ => {
                     p.text(screen.center(), Align2::CENTER_CENTER, "…", FontId::proportional(40.0), Color32::WHITE);
@@ -2892,9 +3025,12 @@ impl eframe::App for App {
         if double_key || (at_start && self.double.is_none()) {
             self.toggle_double();
         }
-        if moved {
+        // the level slider showing (an FM-1 that dims): it stays, the mouse doesn't bring the bar over it; its
+        // Buttons button does (dim_row)
+        if moved && self.dim_row_at.is_none() {
             self.last_move = Instant::now();
         }
+        self.dim_row_at = None;
         if full_key || (escape && self.full_screen) {
             self.full_screen = !self.full_screen && !escape;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.full_screen));
@@ -2914,6 +3050,7 @@ impl eframe::App for App {
             self.install = None; // the screen is back
         }
         // No FM-1 with the spyglass in this window: no panel over it, the spyglass goes on with the keyboard.
+        self.dim_sync(ctx);
         let no_fm1 = self.link.is_none() && self.install.is_none();
         let spyglass_alone = no_fm1 && self.glass_on && !self.glass_float;
         let showing_help = (need.is_some() || self.install.is_some()) && !spyglass_alone;
@@ -2945,9 +3082,15 @@ impl eframe::App for App {
             self.bar_h = shown.response.rect.height();
             ctx.request_repaint_after(BAR_FOR); // to hide them again
         } else {
-            // hidden, but its room kept (dark): the FM-1's screen never changes size when the buttons come and go
-            egui::TopBottomPanel::bottom("buttons").exact_height(self.bar_h).show_separator_line(false)
-                .frame(egui::Frame::new().fill(Color32::BLACK)).show(ctx, |_| {});
+            // hidden, but its room kept (dark): the FM-1's screen never changes size when the buttons come and go.
+            // An FM-1 that dims its screen: its levels there, big (dim_row)
+            let row = self.dimmable && self.bar_h >= 70.0;
+            let room = egui::TopBottomPanel::bottom("buttons").exact_height(self.bar_h).show_separator_line(false)
+                .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(egui::Margin::symmetric(14, 0)))
+                .show(ctx, |ui| if row { self.dim_row(ui) });
+            if row {
+                self.dim_row_at = Some(room.response.rect);
+            }
         }
         let stale = self.stale();
         if !stale && self.shared.lock().unwrap().lights.is_none() && self.link.is_some() {
@@ -3027,7 +3170,7 @@ impl eframe::App for App {
             } else if let Some(tex) = &self.texture {
                 let in_here = self.glass_on && !self.glass_float;
                 if self.mirror_on {
-                    p.image(tex.id(), fit(area), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                    p.image(tex.id(), fit(area), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), self.dim_tint);
                     // B3 ORGAN's switches, clickable on the big screen (PERC, 3RD, FAST, SOFT, LES, OD, KEYS, vibrato)
                     let b3 = self.shared.lock().unwrap().sound.as_deref().is_some_and(|n| n.starts_with("B3 ORGAN"));
                     if b3 {
@@ -3248,5 +3391,25 @@ mod bright_tests {
         assert_eq!(out[29 * side + 29], colour, "the block's inside keeps its colour");
         assert_eq!(out[20 * side + 20], colour, "and so does its corner");
         assert_eq!(out[0], Look::Color.paint(0), "black stays black");
+    }
+}
+
+
+/// The FM-1 screen's four brightness stops, in 16ths of its light: 12, 25, 50, 100% (each half the next).
+const SCREEN_STOPS: [u8; 4] = [2, 4, 8, 16];
+
+/// "Match the FM-1": the backlight lit `level` of 16 is that much of the light, so the picture's sRGB values scale by
+/// its 1/2.2 power (16 white, 8 about 73%, 4 about 53%).
+fn screen_tint(level: u8) -> Color32 {
+    let g = ((level.clamp(1, 16) as f32 / 16.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    Color32::from_gray(g)
+}
+
+#[cfg(test)]
+mod tint_tests {
+    #[test]
+    fn full_is_white_and_dimmer_is_darker() {
+        assert_eq!(super::screen_tint(16), super::Color32::WHITE);
+        assert!(super::screen_tint(8).r() < 200 && super::screen_tint(4).r() < super::screen_tint(8).r());
     }
 }

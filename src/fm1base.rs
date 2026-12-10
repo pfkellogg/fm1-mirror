@@ -40,17 +40,37 @@ pub struct State {
     pub missed: std::sync::atomic::AtomicBool,
     /// Big Knobs' and Key Lights' remote commands for this FM-1.
     pub panel: std::sync::Mutex<Remote>,
+    /// Its mirror's version (the hello's first byte; 0: not heard yet). 6 and up: the screen's brightness (op 6).
+    pub version: std::sync::atomic::AtomicU8,
+    /// The screen's brightness on the FM-1: 0 not asked yet, 1 it dims, 2 refused (built without fm1.toml backlight).
+    pub dims: std::sync::atomic::AtomicU8,
+    /// The brightness last sent (4..16; 0: none since its mirror came on: a restarted FM-1 is full again).
+    pub sent_bright: std::sync::atomic::AtomicU8,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { active: Default::default(), last_seq: std::sync::atomic::AtomicU16::new(256), missed: Default::default(), panel: Default::default() }
+        State { active: Default::default(), last_seq: std::sync::atomic::AtomicU16::new(256), missed: Default::default(), panel: Default::default(), version: Default::default(), dims: Default::default(), sent_bright: Default::default() }
     }
 }
 
 impl State {
     pub fn is_active(&self) -> bool {
         self.active.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Its screen can be dimmed from here: a version 6 mirror that hasn't refused it.
+    pub fn can_dim(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.is_active() && self.version.load(Relaxed) >= 6 && self.dims.load(Relaxed) != 2
+    }
+    /// The screen's brightness (4..16): sent when it changed, or once its mirror came on again.
+    pub fn brightness(&self, level: u8) {
+        use std::sync::atomic::Ordering::Relaxed;
+        // (only once the screen has started coming: the device keeps one message from us at a time, and an op 6 just
+        // behind the hello's "the whole screen" could take its place, leaving the picture half drawn)
+        if self.can_dim() && self.last_seq.load(Relaxed) < 256 && self.sent_bright.swap(level, Relaxed) != level {
+            self.panel.lock().unwrap().bright = Some(level);
+        }
     }
     fn seen(&self, seq: u8) {
         use std::sync::atomic::Ordering::Relaxed;
@@ -123,6 +143,8 @@ pub struct Remote {
     /// by touch (the lower ones on most FM-1s), but takes the console's (plat_remote_keys). Sent at once, not queued.
     console_keys: u32,
     console: Option<[u8; 10]>,
+    /// The screen's brightness to send (op 6: 4..16).
+    bright: Option<u8>,
 }
 
 impl Remote {
@@ -167,6 +189,8 @@ impl Remote {
             [3, e as u8, n as i8 as u8, 0]
         } else if let Some(v) = self.master.take() {
             [4, (v & 255) as u8, (v >> 8) as u8, 0]
+        } else if let Some(l) = self.bright.take() {
+            [6, l.clamp(4, 16), 0, 0]
         } else {
             return None;
         };
@@ -180,9 +204,23 @@ impl Remote {
 pub fn apply(screen: &mut Screen, m: &[u8], st: &State) -> Got {
     let Some((command, body)) = parse(m) else { return Got::Nothing };
     match command {
-        REQUEST => Got::Hello,
+        REQUEST => {
+            use std::sync::atomic::Ordering::Relaxed;
+            if let Some(&v) = body.first() {
+                st.version.store(v, Relaxed);
+            }
+            if !st.is_active() {
+                st.sent_bright.store(0, Relaxed); // (its mirror again: perhaps a restart, the screen full)
+            }
+            Got::Hello
+        }
         INPUT => lights(&body).map_or(Got::Nothing, Got::Lights),
-        REMOTE => Got::Answered,
+        REMOTE => {
+            if body.len() >= 3 && body[1] == 6 {
+                st.dims.store(if body[2] == 1 { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+            }
+            Got::Answered
+        }
         RECT | FILL if body.len() >= 5 => {
             st.seen(body[4]);
             if (command == RECT && rect(screen, &body)) || (command == FILL && fill(screen, &body)) { Got::Painted } else { Got::Nothing }
@@ -366,5 +404,38 @@ mod tests {
         assert_eq!(apply(&mut s, &device(RECT, &[0, 0, 1, 1, 0, 0xc5, 0x12, 0x34]), &State::default()), Got::Nothing);
         // Off the screen.
         assert_eq!(apply(&mut s, &device(RECT, &[239, 0, 2, 1, 0, 0xc1, 0x12, 0x34]), &State::default()), Got::Nothing);
+    }
+}
+
+#[cfg(test)]
+mod bright_op_tests {
+    use super::*;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn brightness_goes_as_op_6_once_and_a_refusal_hides_it() {
+        let st = State::default();
+        assert!(!st.can_dim(), "nothing heard yet");
+        st.active.store(true, Relaxed);
+        st.version.store(5, Relaxed);
+        assert!(!st.can_dim(), "a version 5 mirror has no op 6");
+        st.version.store(6, Relaxed);
+        assert!(st.can_dim());
+        st.brightness(8);
+        assert!(st.panel.lock().unwrap().next().is_none(), "not before the screen has started coming");
+        st.last_seq.store(0, Relaxed);
+        st.brightness(8);
+        let f = st.panel.lock().unwrap().next().expect("sent");
+        let (cmd, body) = parse(&f).unwrap();
+        assert_eq!((cmd, body[1], body[2]), (REMOTE, 6, 8));
+        st.panel.lock().unwrap().answered();
+        st.brightness(8);
+        assert!(st.panel.lock().unwrap().next().is_none(), "the same level isn't sent again");
+        // the firmware refuses (built without backlight = true): no more offers
+        let refused = crate::install::frame(REMOTE, &[body[0], 6, 0]);
+        let mut screen = Screen::default();
+        apply(&mut screen, &refused, &st);
+        assert_eq!(st.dims.load(Relaxed), 2);
+        assert!(!st.can_dim());
     }
 }

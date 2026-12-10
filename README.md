@@ -228,6 +228,13 @@ If M-Upgrade says "invalid device information", unplug other MIDI gear such as a
 - **Looks**: Color, Bright color (lifts dark text and lines, like purple on black, so they can be read; from 1.3.16 it leaves pictures, panels and dotted backgrounds in their own colours, so Erik37's piano isn't washed out), Yellow on black, White on black, Black on white.
 - The buttons hide after a few seconds so the screen is as big as it can be; move the mouse to bring
   them back.
+- **FM-1 screen** (new in 1.3.53): a slider under the knobs dims **the FM-1's own little screen**: 100%, 50%, 25% or
+  12%, each step half the light of the one above, kept and set again whenever the FM-1 starts. **Match the FM-1**
+  (in the bar's **Screen** menu) dims the FM-1's picture in this window the same way. It shows with the Big Screen
+  builds on aikellogg.com made from 2026-12-10 on: they draw every pixel darker on its way to the FM-1's screen, so
+  any level works, with no flicker. (Blinking the backlight, the other way, barely dims it: the FM-1's backlight stays
+  lit through short gaps and switches itself off, until a power-off, after longer ones. We measured it with a camera.)
+  While the slider shows, the mouse doesn't bring the bar over it: its **Buttons** button does.
 - When a newer Big Screen firmware comes with a new FM-1 Big Screen, a button offers to update the FM-1.
   Bluetooth needs the Big Screen build from FM-1 Big Screen 1.2 or later: an older one sends its screen
   over USB only.
