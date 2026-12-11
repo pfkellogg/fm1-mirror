@@ -57,6 +57,16 @@ fn on_fm1_network() -> bool {
         .unwrap_or(false)
 }
 
+/// A note's release (note off, or note on at 0), or all notes / sound off.
+fn is_release(m: &[u8]) -> bool {
+    match m {
+        [s, _, v, ..] if s & 0xF0 == 0x90 => *v == 0,
+        [s, ..] if s & 0xF0 == 0x80 => true,
+        [s, c, ..] if s & 0xF0 == 0xB0 => *c == 120 || *c == 123,
+        _ => false,
+    }
+}
+
 /// Whole messages from the FM-1's numbered datagrams.
 #[derive(Default)]
 struct Stream {
@@ -140,6 +150,10 @@ mod unix {
             let s = sock.clone();
             let to_fm1 = input.create_virtual(PORT_NAME, move |_, m, _| {
                 let r = s.send(m);
+                if is_release(m) {
+                    std::thread::sleep(Duration::from_millis(3)); // (a lost release leaves the note on: sent twice)
+                    let _ = s.send(m);
+                }
                 if std::env::var_os("FM1_WIFI_LOG").is_some() { eprintln!("wifi out {} B {:?}", m.len(), r.err()); }
             }, ()).ok()?;
             let stop = Arc::new(AtomicBool::new(false));
