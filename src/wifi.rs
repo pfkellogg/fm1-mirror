@@ -281,8 +281,10 @@ mod unix {
             let to_fm1 = input.create_virtual(PORT_NAME, move |_, m, _| {
                 w.lock().unwrap().get_or_insert_with(Instant::now);
                 let r = s.send(m);
-                if is_release(m) {
-                    std::thread::sleep(Duration::from_millis(3)); // (a lost release leaves the note on: sent twice)
+                if is_release(m) || (m.len() <= 24 && m.first() == Some(&0xF0)) {
+                    // (a lost release leaves the note on, a lost remote release the key held: sent twice; the FM-1
+                    // does a remote seq once, and answers a mirror request again)
+                    std::thread::sleep(Duration::from_millis(3));
                     let _ = s.send(m);
                 }
                 if std::env::var_os("FM1_WIFI_LOG").is_some() { eprintln!("wifi out {} B {:?}", m.len(), r.err()); }
