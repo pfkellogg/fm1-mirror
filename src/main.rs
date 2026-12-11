@@ -256,6 +256,8 @@ struct Link {
     played: Arc<Mutex<keys::Played>>,
     /// This is the FM-1 picked: its notes also go to the app's (the main spyglass, Key Lights, the Keystation's).
     picked: Arc<std::sync::atomic::AtomicBool>,
+    /// The FM-1 over Wi-Fi (wifi.rs): the ports' generation it was opened on.
+    wifi_gen: Option<u32>,
 }
 
 impl Link {
@@ -884,7 +886,9 @@ impl App {
         if self.looked.is_none_or(|t| now - t >= Duration::from_secs(1)) {
             self.looked = Some(now);
             let ports = fm1_ports(self.scanner.as_ref());
-            let lost = |l: &Link| !ports.contains(&l.name) || l.lost.load(std::sync::atomic::Ordering::Relaxed);
+            let wifi_gen = wifi::GEN.load(std::sync::atomic::Ordering::Relaxed);
+            let lost = |l: &Link| !ports.contains(&l.name) || l.lost.load(std::sync::atomic::Ordering::Relaxed)
+                || l.wifi_gen.is_some_and(|g| g != wifi_gen); // (Wi-Fi ports made again: the same name, new ports)
             // (a Bluetooth link while the FM-1 is also on USB isn't in `ports`: it moves over to USB, much faster)
             if self.link.as_ref().is_some_and(lost) {
                 self.link = None;
@@ -2677,7 +2681,8 @@ fn open(name: &str, shared: Arc<Mutex<Shared>>, played: Arc<Mutex<keys::Played>>
     let fb_h = fb.clone();
     let port_h = name.clone();
     std::thread::spawn(move || hellos(port_h, out, st, lo, base, v2_answers, fb_h));
-    Some(Link { name, _input: input, out: output, opened: Instant::now(), stop, lost, fb, played: own, picked })
+    let wifi_gen = (name == wifi::PORT_NAME).then(|| wifi::GEN.load(std::sync::atomic::Ordering::Relaxed));
+    Some(Link { name, _input: input, out: output, opened: Instant::now(), stop, lost, fb, played: own, picked, wifi_gen })
 }
 
 impl App {

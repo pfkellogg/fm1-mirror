@@ -19,6 +19,9 @@ const FM1: &str = "192.168.4.1:5959";
 
 /// Whether the bridge is up (this computer on an FM-1's network).
 pub static UP: AtomicBool = AtomicBool::new(false);
+/// One more each time the ports are made again: a link opened on older ones is on ports that are gone, though the
+/// name is the same (main.rs drops it).
+pub static GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Watches for the FM-1's network every 2 seconds, and keeps the bridge up while this computer is on it.
 pub fn start() {
@@ -27,11 +30,15 @@ pub fn start() {
         .name("FM-1 Wi-Fi".into())
         .spawn(|| {
             let mut bridge: Option<unix::Bridge> = None;
+            let mut off = 0u32; // looks in a row that found no FM-1 network (a Wi-Fi hiccup is not leaving it)
             loop {
-                let on = on_fm1_network();
-                if on && bridge.as_ref().is_none_or(|b| b.dead()) {
+                off = if on_fm1_network() { 0 } else { off + 1 };
+                if off == 0 && bridge.as_ref().is_none_or(|b| b.dead()) {
                     bridge = unix::Bridge::open();
-                } else if !on {
+                    if bridge.is_some() {
+                        GEN.fetch_add(1, Ordering::Relaxed);
+                    }
+                } else if off >= 3 {
                     bridge = None;
                 }
                 UP.store(bridge.is_some(), Ordering::Relaxed);
@@ -149,9 +156,12 @@ mod unix {
                         let n = match sock.recv(&mut buf) {
                             Ok(n) => n,
                             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
-                            // (refused: nothing at 5959 yet; the FM-1 restarting: keep listening)
-                            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => continue,
-                            Err(_) => break,
+                            // anything else (refused: nothing at 5959 yet; no route: the FM-1 restarting, a Wi-Fi
+                            // hiccup): keep listening, the same ports; only leaving the network ends this
+                            Err(_) => {
+                                std::thread::sleep(Duration::from_millis(200));
+                                continue;
+                            }
                         };
                         let mut out = from_fm1.lock().unwrap();
                         let log = std::env::var_os("FM1_WIFI_LOG").is_some();
