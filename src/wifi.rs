@@ -37,6 +37,7 @@ pub fn start() {
             let mut bridge: Option<unix::Bridge> = None;
             let mut off = 0u32; // looks in a row that found no FM-1 network (a Wi-Fi hiccup is not leaving it)
             let mut rejoin = Rejoin::default();
+            let mut last = (9u32, false, false);
             loop {
                 let was_off = off > 0;
                 off = if on_fm1_network() { 0 } else { off + 1 };
@@ -50,8 +51,8 @@ pub fn start() {
                 if bridge.as_ref().is_some_and(|b| b.unanswered()) || USB_HERE.load(Ordering::Relaxed) {
                     bridge = None;                     // the FM-1 stopped answering (switched off), or it's on USB
                 }
-                if off == 0 && !USB_HERE.load(Ordering::Relaxed) && bridge.as_ref().is_none_or(|b| b.dead()) && answers() {
-                    bridge = unix::Bridge::open();
+                if off == 0 && !USB_HERE.load(Ordering::Relaxed) && bridge.as_ref().is_none_or(|b| b.dead()) {
+                    bridge = answers().and_then(unix::Bridge::open);
                     if bridge.is_some() {
                         GEN.fetch_add(1, Ordering::Relaxed);
                     }
@@ -59,6 +60,13 @@ pub fn start() {
                     bridge = None;
                 }
                 UP.store(bridge.is_some(), Ordering::Relaxed);
+                if std::env::var_os("FM1_WIFI_LOG").is_some() {
+                    let st = (off.min(3), USB_HERE.load(Ordering::Relaxed), bridge.is_some());
+                    if st != last {
+                        eprintln!("wifi state: off {} usb {} bridge {}", st.0, st.1, st.2);
+                        last = st;
+                    }
+                }
                 std::thread::sleep(Duration::from_secs(2));
             }
         })
@@ -150,14 +158,22 @@ mod mac {
 
 /// Whether an FM-1 answers on its network: asks once for its mirror (keep on) and waits a second for any reply. The
 /// ports stand for an FM-1 only while there is one: switched off, it's gone from the app as when unplugged.
-fn answers() -> bool {
-    let Ok(s) = UdpSocket::bind("0.0.0.0:0") else { return false };
-    if s.connect(FM1).is_err() || s.set_read_timeout(Some(Duration::from_millis(1000))).is_err() {
-        return false;
-    }
+/// The FM-1 answers: the socket it answered (the bridge goes on with it: the FM-1 counts each socket that asks as a
+/// viewer, and sends each one everything).
+fn answers() -> Option<UdpSocket> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect(FM1).ok()?;
     let _ = s.send(&crate::fm1base::request(1));
     let mut buf = [0u8; 2048];
-    s.recv(&mut buf).is_ok()
+    // (a byte the FM-1 ignores every 0.2 s meanwhile: the Mac's Wi-Fi kept awake for the answer, as in Bridge)
+    let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
+    for _ in 0..5 {
+        if s.recv(&mut buf).is_ok() {
+            return Some(s);
+        }
+        let _ = s.send(&[0]);
+    }
+    None
 }
 
 /// This computer has an address on the FM-1's network (the way to 192.168.4.1 leaves from 192.168.4.x).
@@ -250,9 +266,7 @@ mod unix {
     }
 
     impl Bridge {
-        pub fn open() -> Option<Bridge> {
-            let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
-            sock.connect(FM1).ok()?;
+        pub fn open(sock: UdpSocket) -> Option<Bridge> {
             sock.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
             let sock = Arc::new(sock);
             // what the FM-1 sends: out of a virtual source, for the app (and others) to read
@@ -275,6 +289,18 @@ mod unix {
             }, ()).ok()?;
             let stop = Arc::new(AtomicBool::new(false));
             let dead = Arc::new(AtomicBool::new(false));
+            // the Mac's Wi-Fi kept awake: a byte the FM-1 ignores, every 0.2 s. Left alone it dozes between its own
+            // sends and misses the FM-1's datagrams (measured: no screen at all without it, all of it with it)
+            let (ws, wst) = (sock.clone(), stop.clone());
+            std::thread::Builder::new()
+                .name("FM-1 Wi-Fi awake".into())
+                .spawn(move || {
+                    while !wst.load(Ordering::Relaxed) {
+                        let _ = ws.send(&[0]);
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                })
+                .ok()?;
             let (st, dd, wr) = (stop.clone(), dead.clone(), waiting.clone());
             let from_fm1 = Mutex::new(from_fm1);
             std::thread::Builder::new()
