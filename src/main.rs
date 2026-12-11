@@ -444,6 +444,8 @@ struct App {
     dim_row_at: Option<Rect>,
     full_screen: bool,
     texture: Option<TextureHandle>,
+    /// Where the FM-1's screen was drawn last (the Wi-Fi lamp goes beside it).
+    screen_at: Option<Rect>,
     last_move: Instant,
     /// Installing the Big Screen firmware: how it's going.
     install: Option<Arc<Mutex<install::Progress>>>,
@@ -640,6 +642,7 @@ impl App {
             dim_row_at: None,
             full_screen: false,
             texture: None,
+            screen_at: None,
             last_move: Instant::now(),
             install: None,
             confirming: false,
@@ -3176,6 +3179,21 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let side_by_side = self.side_by_side && !self.others.is_empty() && !showing_help;
+        // the Wi-Fi lamp: a big round green light right beside the FM-1's screen (in the black at its left, level with
+        // its top), always shown while the FM-1 comes over Wi-Fi, the bar hidden or not; no room there: the window's corner
+        if self.link.as_ref().is_some_and(|l| l.wifi_gen.is_some()) {
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("wifi_lamp")));
+            let win = ctx.screen_rect();
+            let c = match self.screen_at {
+                Some(s) if s.left() - win.left() >= 60.0 => egui::pos2(s.left() - 30.0, s.top() + 24.0),
+                _ => win.left_top() + vec2(28.0, 24.0),
+            };
+            p.circle_filled(c, 15.0, Color32::from_rgba_unmultiplied(40, 255, 90, 40)); // the glow
+            p.circle_filled(c, 12.0, Color32::from_rgba_unmultiplied(40, 255, 90, 80));
+            p.circle_filled(c, 9.0, Color32::from_rgb(40, 230, 80));
+            p.circle_filled(c - vec2(3.0, 3.0), 2.5, Color32::from_rgb(210, 255, 220)); // the shine
+            p.text(c + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Wi-Fi", FontId::proportional(15.0), Color32::from_rgb(120, 255, 140));
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK)).show(ctx, |ui| {
             let area = ui.max_rect();
             let p = ui.painter();
@@ -3194,6 +3212,7 @@ impl eframe::App for App {
                 let in_here = self.glass_on && !self.glass_float;
                 if self.mirror_on {
                     p.image(tex.id(), fit(area), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), self.dim_tint);
+                    self.screen_at = Some(fit(area));
                     // B3 ORGAN's switches, clickable on the big screen (PERC, 3RD, FAST, SOFT, LES, OD, KEYS, vibrato)
                     let b3 = self.shared.lock().unwrap().sound.as_deref().is_some_and(|n| n.starts_with("B3 ORGAN"));
                     if b3 {
