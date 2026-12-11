@@ -2440,6 +2440,17 @@ impl App {
                 Some(l) => format!("FM-1: {}", l.name),
                 None => "FM-1: not found".into(),
             };
+            // the Wi-Fi light: lit while the FM-1 comes over Wi-Fi; dark while this computer is on an FM-1's network
+            // but the FM-1 comes over its cable; not shown without an FM-1 network
+            let on_wifi = self.link.as_ref().is_some_and(|l| l.wifi_gen.is_some());
+            if on_wifi || wifi::UP.load(std::sync::atomic::Ordering::Relaxed) {
+                Self::fit(ui, Self::led_w(ui, "Wi-Fi"));
+                Self::led(ui, on_wifi, "Wi-Fi").on_hover_text(if on_wifi {
+                    "The FM-1 is connected over Wi-Fi"
+                } else {
+                    "On the FM-1's Wi-Fi network; the FM-1 is connected by its cable (unplug it: Wi-Fi takes over)"
+                });
+            }
             // (a fixed width: "FM-1: not found" and a firmware's name take the same room)
             Self::fit(ui, 170.0);
             ui.add_sized([170.0, h], egui::Label::new(egui::RichText::new(status).color(Color32::GRAY)).truncate());
