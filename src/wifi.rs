@@ -31,8 +31,10 @@ pub fn start() {
         .spawn(|| {
             let mut bridge: Option<unix::Bridge> = None;
             let mut off = 0u32; // looks in a row that found no FM-1 network (a Wi-Fi hiccup is not leaving it)
+            let mut rejoin = Rejoin::default();
             loop {
                 off = if on_fm1_network() { 0 } else { off + 1 };
+                rejoin.look(off == 0);
                 if off == 0 && bridge.as_ref().is_none_or(|b| b.dead()) {
                     bridge = unix::Bridge::open();
                     if bridge.is_some() {
@@ -46,6 +48,89 @@ pub fn start() {
             }
         })
         .ok();
+}
+
+/// Back onto the FM-1's network after losing it (macOS). The FM-1 restarting takes its network away for a while,
+/// and macOS then joins another one it knows (the home network) and stays there, though the FM-1 is back. For 3 minutes
+/// after losing it, every 6 seconds: join the FM-1's network again by its name, among the ones this Mac has joined
+/// before ("FM1-" and 4 hex digits, fm1-base's), the one it was on first. macOS gives the password (it keeps it);
+/// one not in reach is not joined, and the network the Mac is on is kept. After 3 minutes it stops: someone who left
+/// the FM-1's network on purpose isn't pulled back.
+#[derive(Default)]
+struct Rejoin {
+    on_at: Option<Instant>,
+    tried_at: Option<Instant>,
+    /// The FM-1 network last joined (macOS hides the name of the one it's on: found by joining).
+    known: Option<String>,
+    trying: Option<String>,
+}
+
+impl Rejoin {
+    fn look(&mut self, on: bool) {
+        if on {
+            self.on_at = Some(Instant::now());
+            if let Some(t) = self.trying.take() {
+                self.known = Some(t);
+            }
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let lost_recently = self.on_at.is_some_and(|t| t.elapsed() < Duration::from_secs(180));
+            if !lost_recently || self.tried_at.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
+                return;
+            }
+            self.tried_at = Some(Instant::now());
+            let Some(dev) = mac::wifi_device() else { return };
+            let mut names = mac::fm1_networks(&dev);
+            if let Some(k) = &self.known {
+                names.retain(|n| n != k);
+                names.insert(0, k.clone());
+            }
+            // one a try, in turn (a try takes a few seconds)
+            let i = self.trying.as_ref().and_then(|t| names.iter().position(|n| n == t)).map_or(0, |i| (i + 1) % names.len().max(1));
+            if let Some(n) = names.get(i) {
+                if std::env::var_os("FM1_WIFI_LOG").is_some() { eprintln!("wifi rejoin: trying {n} on {dev}"); }
+                mac::join(&dev, n);
+                self.trying = Some(n.clone());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::process::Command;
+
+    fn run(args: &[&str]) -> String {
+        Command::new("/usr/sbin/networksetup").args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    }
+
+    /// The Wi-Fi interface (en0 or en1...).
+    pub fn wifi_device() -> Option<String> {
+        let out = run(&["-listallhardwareports"]);
+        let mut lines = out.lines();
+        while let Some(l) = lines.next() {
+            if l.starts_with("Hardware Port:") && (l.contains("Wi-Fi") || l.contains("AirPort")) {
+                return lines.next().and_then(|d| d.strip_prefix("Device: ")).map(|d| d.trim().to_string());
+            }
+        }
+        None
+    }
+
+    /// fm1-base networks this Mac has joined before, in its order.
+    pub fn fm1_networks(dev: &str) -> Vec<String> {
+        run(&["-listpreferredwirelessnetworks", dev])
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|n| n.len() == 8 && n.starts_with("FM1-") && n[4..].chars().all(|c| c.is_ascii_hexdigit()))
+            .collect()
+    }
+
+    /// Joins it if it's in reach (the password from macOS); the network the Mac is on is kept if not.
+    pub fn join(dev: &str, name: &str) {
+        let _ = run(&["-setairportnetwork", dev, name]);
+    }
 }
 
 /// This computer has an address on the FM-1's network (the way to 192.168.4.1 leaves from 192.168.4.x).
