@@ -34,6 +34,7 @@ mod sweeten;
 mod tour;
 mod speak;
 mod voice;
+mod wifi;
 mod staff;
 mod usbname;
 #[cfg(target_os = "macos")]
@@ -3337,6 +3338,7 @@ fn app_icon() -> std::sync::Arc<egui::IconData> {
 }
 
 fn main() -> eframe::Result {
+    wifi::start(); // the FM-1 over its own Wi-Fi network, as one more MIDI port (wifi.rs)
     // where the main window was last time (so it opens on the same screen)
     let saved: Value = settings_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let at = saved["window_x"].as_f64().zip(saved["window_y"].as_f64()).map(|(x, y)| [x as f32, y as f32]);
