@@ -17,6 +17,11 @@ use std::time::{Duration, Instant};
 pub const PORT_NAME: &str = "FM-1 Wi-Fi";
 const FM1: &str = "192.168.4.1:5959";
 
+/// An FM-1 on USB here (main.rs keep_linked): the cable wins, the ports step aside. An FM-1 gives its screen to one
+/// viewer at a time, and both links to the one FM-1 would leave one of them with nothing (the one on USB, as its
+/// firmware gives Wi-Fi's viewer the screen). Unplugged: Wi-Fi again.
+pub static USB_HERE: AtomicBool = AtomicBool::new(false);
+
 /// Whether the bridge is up (this computer on an FM-1's network).
 pub static UP: AtomicBool = AtomicBool::new(false);
 /// One more each time the ports are made again: a link opened on older ones is on ports that are gone, though the
@@ -42,7 +47,10 @@ pub fn start() {
                     // screen): one more generation
                     GEN.fetch_add(1, Ordering::Relaxed);
                 }
-                if off == 0 && bridge.as_ref().is_none_or(|b| b.dead()) {
+                if bridge.as_ref().is_some_and(|b| b.unanswered()) || USB_HERE.load(Ordering::Relaxed) {
+                    bridge = None;                     // the FM-1 stopped answering (switched off), or it's on USB
+                }
+                if off == 0 && !USB_HERE.load(Ordering::Relaxed) && bridge.as_ref().is_none_or(|b| b.dead()) && answers() {
                     bridge = unix::Bridge::open();
                     if bridge.is_some() {
                         GEN.fetch_add(1, Ordering::Relaxed);
@@ -140,6 +148,18 @@ mod mac {
     }
 }
 
+/// Whether an FM-1 answers on its network: asks once for its mirror (keep on) and waits a second for any reply. The
+/// ports stand for an FM-1 only while there is one: switched off, it's gone from the app as when unplugged.
+fn answers() -> bool {
+    let Ok(s) = UdpSocket::bind("0.0.0.0:0") else { return false };
+    if s.connect(FM1).is_err() || s.set_read_timeout(Some(Duration::from_millis(1000))).is_err() {
+        return false;
+    }
+    let _ = s.send(&crate::fm1base::request(1));
+    let mut buf = [0u8; 2048];
+    s.recv(&mut buf).is_ok()
+}
+
 /// This computer has an address on the FM-1's network (the way to 192.168.4.1 leaves from 192.168.4.x).
 fn on_fm1_network() -> bool {
     UdpSocket::bind("0.0.0.0:0")
@@ -226,6 +246,7 @@ mod unix {
         _to_fm1: MidiInputConnection<()>,
         stop: Arc<AtomicBool>,
         dead: Arc<AtomicBool>,
+        waiting: Arc<Mutex<Option<Instant>>>,
     }
 
     impl Bridge {
@@ -240,7 +261,11 @@ mod unix {
             let mut input = MidiInput::new("FM-1 Big Screen Wi-Fi").ok()?;
             input.ignore(Ignore::None);
             let s = sock.clone();
+            // when the app first sent something not yet answered by anything from the FM-1 (None: all answered)
+            let waiting: Arc<Mutex<Option<Instant>>> = Arc::default();
+            let w = waiting.clone();
             let to_fm1 = input.create_virtual(PORT_NAME, move |_, m, _| {
+                w.lock().unwrap().get_or_insert_with(Instant::now);
                 let r = s.send(m);
                 if is_release(m) {
                     std::thread::sleep(Duration::from_millis(3)); // (a lost release leaves the note on: sent twice)
@@ -250,7 +275,7 @@ mod unix {
             }, ()).ok()?;
             let stop = Arc::new(AtomicBool::new(false));
             let dead = Arc::new(AtomicBool::new(false));
-            let (st, dd) = (stop.clone(), dead.clone());
+            let (st, dd, wr) = (stop.clone(), dead.clone(), waiting.clone());
             let from_fm1 = Mutex::new(from_fm1);
             std::thread::Builder::new()
                 .name("FM-1 Wi-Fi in".into())
@@ -269,6 +294,7 @@ mod unix {
                                 continue;
                             }
                         };
+                        *wr.lock().unwrap() = None;       // (the FM-1 is there)
                         let mut out = from_fm1.lock().unwrap();
                         let log = std::env::var_os("FM1_WIFI_LOG").is_some();
                         let got = stream.feed(&buf[..n], &mut |m| {
@@ -285,7 +311,13 @@ mod unix {
                     dd.store(true, Ordering::Relaxed);
                 })
                 .ok()?;
-            Some(Bridge { _to_fm1: to_fm1, stop, dead })
+            Some(Bridge { _to_fm1: to_fm1, stop, dead, waiting })
+        }
+
+        /// The app has sent for 5 s and nothing came back (the app asks every second or two, and every ask is
+        /// answered: a calm screen is not this).
+        pub fn unanswered(&self) -> bool {
+            self.waiting.lock().unwrap().is_some_and(|t| t.elapsed() > Duration::from_secs(5))
         }
 
         pub fn dead(&self) -> bool {

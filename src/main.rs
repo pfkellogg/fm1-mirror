@@ -365,6 +365,11 @@ fn hellos(
             base_asked += 1;
             base_at = Instant::now();
             let _ = send(&fm1base::request(2)); // on, and the whole screen
+        } else if base_asked >= BASE_ASK_AT.len() && base_at.elapsed() >= Duration::from_secs(8) {
+            // and now and then after: an FM-1 that gave its screen to another viewer for a while (a Wi-Fi one that
+            // just went: its firmware keeps it 6 s) answers later
+            base_at = Instant::now();
+            let _ = send(&fm1base::request(2));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -886,6 +891,7 @@ impl App {
         if self.looked.is_none_or(|t| now - t >= Duration::from_secs(1)) {
             self.looked = Some(now);
             let ports = fm1_ports(self.scanner.as_ref());
+            wifi::USB_HERE.store(ports.iter().any(|p| p != wifi::PORT_NAME), std::sync::atomic::Ordering::Relaxed);
             let wifi_gen = wifi::GEN.load(std::sync::atomic::Ordering::Relaxed);
             let lost = |l: &Link| !ports.contains(&l.name) || l.lost.load(std::sync::atomic::Ordering::Relaxed)
                 || l.wifi_gen.is_some_and(|g| g != wifi_gen); // (Wi-Fi ports made again: the same name, new ports)
