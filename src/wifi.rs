@@ -131,7 +131,10 @@ mod unix {
             let mut input = MidiInput::new("FM-1 Big Screen Wi-Fi").ok()?;
             input.ignore(Ignore::None);
             let s = sock.clone();
-            let to_fm1 = input.create_virtual(PORT_NAME, move |_, m, _| { let _ = s.send(m); }, ()).ok()?;
+            let to_fm1 = input.create_virtual(PORT_NAME, move |_, m, _| {
+                let r = s.send(m);
+                if std::env::var_os("FM1_WIFI_LOG").is_some() { eprintln!("wifi out {} B {:?}", m.len(), r.err()); }
+            }, ()).ok()?;
             let stop = Arc::new(AtomicBool::new(false));
             let dead = Arc::new(AtomicBool::new(false));
             let (st, dd) = (stop.clone(), dead.clone());
@@ -151,7 +154,11 @@ mod unix {
                             Err(_) => break,
                         };
                         let mut out = from_fm1.lock().unwrap();
-                        let got = stream.feed(&buf[..n], &mut |m| { let _ = out.send(m); });
+                        let log = std::env::var_os("FM1_WIFI_LOG").is_some();
+                        let got = stream.feed(&buf[..n], &mut |m| {
+                            let r = out.send(m);
+                            if log { eprintln!("wifi in msg {} B {:?}", m.len(), r.err()); }
+                        });
                         if let Got::Gap = got {
                             if refreshed.elapsed() > Duration::from_millis(500) {
                                 refreshed = Instant::now();
