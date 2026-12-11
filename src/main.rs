@@ -3185,14 +3185,14 @@ impl eframe::App for App {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("wifi_lamp")));
             let win = ctx.screen_rect();
             let c = match self.screen_at {
-                Some(s) if s.left() - win.left() >= 60.0 => egui::pos2(s.left() - 30.0, s.top() + 24.0),
+                Some(s) if s.left() - win.left() >= 60.0 => egui::pos2(s.left() - 22.0, s.top() + 14.0),
                 _ => win.left_top() + vec2(28.0, 24.0),
             };
-            p.circle_filled(c, 15.0, Color32::from_rgba_unmultiplied(40, 255, 90, 40)); // the glow
-            p.circle_filled(c, 12.0, Color32::from_rgba_unmultiplied(40, 255, 90, 80));
-            p.circle_filled(c, 9.0, Color32::from_rgb(40, 230, 80));
-            p.circle_filled(c - vec2(3.0, 3.0), 2.5, Color32::from_rgb(210, 255, 220)); // the shine
-            p.text(c + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Wi-Fi", FontId::proportional(15.0), Color32::from_rgb(120, 255, 140));
+            p.circle_filled(c, 8.0, Color32::from_rgba_unmultiplied(40, 255, 90, 40)); // the glow
+            p.circle_filled(c, 6.5, Color32::from_rgba_unmultiplied(40, 255, 90, 80));
+            p.circle_filled(c, 5.0, Color32::from_rgb(40, 230, 80));
+            p.circle_filled(c - vec2(1.6, 1.6), 1.4, Color32::from_rgb(210, 255, 220)); // the shine
+            p.text(c + vec2(0.0, 17.0), Align2::CENTER_CENTER, "Wi-Fi", FontId::proportional(12.0), Color32::from_rgb(120, 255, 140));
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK)).show(ctx, |ui| {
             let area = ui.max_rect();
