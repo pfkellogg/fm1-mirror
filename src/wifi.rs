@@ -33,8 +33,15 @@ pub fn start() {
             let mut off = 0u32; // looks in a row that found no FM-1 network (a Wi-Fi hiccup is not leaving it)
             let mut rejoin = Rejoin::default();
             loop {
+                let was_off = off > 0;
                 off = if on_fm1_network() { 0 } else { off + 1 };
                 rejoin.look(off == 0);
+                if was_off && off == 0 && bridge.is_some() {
+                    // back on the FM-1's network after losing it (the FM-1 restarted, say): the ports are kept, but the
+                    // FM-1 is another start of it, so the app's links begin again with it (asking which mirror, the
+                    // screen): one more generation
+                    GEN.fetch_add(1, Ordering::Relaxed);
+                }
                 if off == 0 && bridge.as_ref().is_none_or(|b| b.dead()) {
                     bridge = unix::Bridge::open();
                     if bridge.is_some() {
